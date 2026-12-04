@@ -28,7 +28,7 @@ Toggle glow anytime from the Command Palette with **`Blade Runner: Toggle Neon G
 
 ## Get Started
 
-1. Open **Extensions** (`Cmd+Shift+X` / `Ctrl+Shift+X`) in **VS Code**, **Cursor**, or **Windsurf**.
+1. Open **Extensions** (`Cmd+Shift+X` / `Ctrl+Shift+X`) in **VS Code**, **Grok Build**, or **Devin**.
 2. Search for **Blade Runner** and click **Install**.
 3. Open **Color Theme** (`Cmd+K Cmd+T` / `Ctrl+K Ctrl+T`) and select **Blade Runner**.
 
@@ -57,9 +57,8 @@ Toggle glow anytime from the Command Palette with **`Blade Runner: Toggle Neon G
 
 ## Compatibility & Notes
 
-- **Editors:** VS Code **1.85+** (Visual Studio Marketplace), **Cursor**, **Windsurf**, and compatible editors (Open VSX Registry).
+- **Editors:** VS Code **1.85+** (Visual Studio Marketplace), **Grok Build**, **Devin**, and compatible editors (Open VSX Registry).
 - **GPU renderer:** VS Code's `editor.experimentalGpuAcceleration` ignores CSS `text-shadow` (colors still apply).
-- **Cursor:** Applies in the IDE / Editor window, not the Glass Agents window.
 
 &nbsp;
 
@@ -74,5 +73,5 @@ Toggle glow anytime from the Command Palette with **`Blade Runner: Toggle Neon G
 </p>
 
 <p align="center">
-  <sub><a href="https://github.com/alibi85/blade-runner-vscode/blob/main/LICENSE">MIT License</a> &copy; 2026 Jonah Purinton &#x2B29; Based on the <a href="https://github.com/AhmedAbdulrahman/aylin-vscode-theme">Aylin</a> theme.</sub>
+  <sub><a href="https://github.com/alibi85/blade-runner-vscode/blob/main/LICENSE">MIT License</a> &copy; 2026 Jonah Purinton &#x2B29; Blade Runner is based on the great <a href="https://github.com/AhmedAbdulrahman/aylin-vscode-theme">Aylin</a> theme</sub>
 </p>

@@ -2,7 +2,7 @@
   "name": "blade-runner-glow",
   "displayName": "Blade Runner Glow",
   "description": "A neon-noir theme with multi-tier selective syntactic glow inspired by Blade Runner (1982).",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "publisher": "alibi85",
   "license": "MIT",
   "repository": {
@@ -31,8 +31,8 @@
     "glow",
     "cyberpunk",
     "synthwave",
-    "cursor",
-    "windsurf",
+    "grok build",
+    "devin",
     "color-theme"
   ],
   "engines": {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+
+- Replaced Cursor and Windsurf references with Grok Build and Devin, and removed the Glass Agents note.
+- Updated the Aylin attribution link per registry (Visual Studio Marketplace vs. GitHub).
+
 ## 1.0.2
 
 - Removed the separate theme `id` so the Color Theme picker displays a clean **Blade Runner** entry without trailing slug text.
