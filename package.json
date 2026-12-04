@@ -1,0 +1,79 @@
+{
+  "name": "blade-runner-glow",
+  "displayName": "Blade Runner Glow",
+  "description": "A neon-noir theme with multi-tier selective syntactic glow inspired by Blade Runner (1982).",
+  "version": "1.0.0",
+  "publisher": "alibi85",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alibi85/blade-runner-vscode"
+  },
+  "homepage": "https://github.com/alibi85/blade-runner-vscode#readme",
+  "bugs": {
+    "url": "https://github.com/alibi85/blade-runner-vscode/issues"
+  },
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#141A28",
+    "theme": "dark"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "keywords": [
+    "blade runner",
+    "blade-runner",
+    "theme",
+    "dark",
+    "dark theme",
+    "neon",
+    "glow",
+    "cyberpunk",
+    "synthwave",
+    "cursor",
+    "windsurf",
+    "color-theme"
+  ],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "themes": [
+      {
+        "id": "alibi85.blade-runner",
+        "label": "Blade Runner",
+        "uiTheme": "vs-dark",
+        "path": "./themes/blade-runner-color-theme.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "bladeRunner.toggleGlow",
+        "title": "Toggle Neon Glow",
+        "category": "Blade Runner"
+      }
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node esbuild.mjs",
+    "test": "npm run build && node --experimental-strip-types --test test/*.test.ts",
+    "package": "npm run build && vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.2",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}
