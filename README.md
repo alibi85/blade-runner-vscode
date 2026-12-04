@@ -29,7 +29,7 @@ Toggle glow anytime from the Command Palette with **`Blade Runner: Toggle Neon G
 ## Get Started
 
 1. Open **Extensions** (`Cmd+Shift+X` / `Ctrl+Shift+X`) in **VS Code**, **Cursor**, or **Windsurf**.
-2. Search for **Blade Runner Glow** and click **Install**.
+2. Search for **Blade Runner** and click **Install**.
 3. Open **Color Theme** (`Cmd+K Cmd+T` / `Ctrl+K Ctrl+T`) and select **Blade Runner**.
 
 &nbsp;
