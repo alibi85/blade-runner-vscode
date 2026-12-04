@@ -110,13 +110,13 @@ test('buildGlowDecorationCss gates Display P3 core fill and shadow on built-in V
   assert.equal(css.includes('bladeRunner-glow'), false);
 });
 
-test('package.json exposes no custom colors or settings, keeps only toggleGlow, and uses a unique theme id', () => {
+test('package.json exposes no custom colors or settings, keeps only toggleGlow, and omits theme id for a clean picker entry', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   const theme = JSON.parse(fs.readFileSync(path.join(rootDir, 'themes', 'blade-runner-color-theme.json'), 'utf8'));
 
   assert.equal(pkg.contributes.colors, undefined);
   assert.equal(pkg.contributes.configuration, undefined);
-  assert.equal(pkg.contributes.themes[0].id, 'alibi85.blade-runner');
+  assert.equal(pkg.contributes.themes[0].id, undefined);
   assert.equal(pkg.contributes.themes[0].label, 'Blade Runner');
   assert.deepEqual(
     pkg.contributes.commands.map((c: { command: string }) => c.command),

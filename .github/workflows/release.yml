@@ -39,14 +39,14 @@ jobs:
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
-          VSIX="$(ls -1 blade-runner-*.vsix | head -n 1)"
+          VSIX="$(ls -1 blade-runner-glow-*.vsix | head -n 1)"
           npx vsce publish --packagePath "$VSIX" --pat "$VSCE_PAT"
 
       - name: Publish to Open VSX Registry (Cursor & Windsurf)
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
-          VSIX="$(ls -1 blade-runner-*.vsix | head -n 1)"
+          VSIX="$(ls -1 blade-runner-glow-*.vsix | head -n 1)"
           npx --yes ovsx publish "$VSIX" --pat "$OVSX_PAT"
 
       - name: Create GitHub Release
@@ -54,6 +54,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" blade-runner-*.vsix \
+          gh release create "$GITHUB_REF_NAME" blade-runner-glow-*.vsix \
             --title "Blade Runner $GITHUB_REF_NAME" \
             --generate-notes

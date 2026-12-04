@@ -1,8 +1,8 @@
 {
-  "name": "blade-runner",
-  "displayName": "Blade Runner",
+  "name": "blade-runner-glow",
+  "displayName": "Blade Runner Glow",
   "description": "A neon-noir theme with multi-tier selective syntactic glow inspired by Blade Runner (1982).",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "publisher": "alibi85",
   "license": "MIT",
   "repository": {
@@ -45,7 +45,6 @@
   "contributes": {
     "themes": [
       {
-        "id": "alibi85.blade-runner",
         "label": "Blade Runner",
         "uiTheme": "vs-dark",
         "path": "./themes/blade-runner-color-theme.json"

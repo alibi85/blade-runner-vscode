@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('bundled dist/extension.js activates only on alibi85.blade-runner, clears before disposing on theme switch, and disposes cleanly', () => {
+test('bundled dist/extension.js activates only on Blade Runner, clears before disposing on theme switch, and disposes cleanly', () => {
   const events: string[] = [];
   const createdDecorations: Array<Record<string, unknown>> = [];
   const disposedDecorations: Array<Record<string, unknown>> = [];
@@ -14,7 +14,7 @@ test('bundled dist/extension.js activates only on alibi85.blade-runner, clears b
   const globalStateStore = new Map<string, unknown>();
   let activeColorThemeListener: (() => void) | undefined;
   let configListener: ((e: { affectsConfiguration: (k: string) => boolean }) => void) | undefined;
-  let currentTheme = 'alibi85.blade-runner';
+  let currentTheme = 'Blade Runner';
   const activeColorTheme = { kind: 2 };
 
   const mockEditor = {
@@ -140,19 +140,18 @@ test('bundled dist/extension.js activates only on alibi85.blade-runner, clears b
       );
     }
 
-    // Switching to another theme with the same display label ("Blade Runner") must NOT stay active,
-    // and visible editors must be cleared BEFORE decorations are disposed — even via activeColorTheme
-    // alone when autoDetectColorScheme is false.
+    // Switching to another dark theme must NOT stay active, and visible editors must be cleared
+    // BEFORE decorations are disposed — even via activeColorTheme alone when autoDetectColorScheme is false.
     events.length = 0;
-    currentTheme = 'Blade Runner';
+    currentTheme = 'Default Dark Modern';
     activeColorThemeListener?.();
     assert.equal(disposedDecorations.length, 19);
     assert.equal(events.filter((e) => e === 'clear').length, 19);
     assert.equal(events.filter((e) => e === 'dispose').length, 19);
     assert.ok(events.lastIndexOf('clear') < events.indexOf('dispose'));
 
-    // Switching back to alibi85.blade-runner rebuilds the 19 decorations.
-    currentTheme = 'alibi85.blade-runner';
+    // Switching back to Blade Runner rebuilds the 19 decorations.
+    currentTheme = 'Blade Runner';
     configListener?.({ affectsConfiguration: (k) => k === 'workbench.colorTheme' });
     assert.equal(createdDecorations.length, 38);
 

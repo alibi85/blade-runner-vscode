@@ -15,7 +15,7 @@ import { BladeRunnerScopeMatcher, ThemeDefinition } from './scopeMatcher.ts';
 
 const GLOW_INTENSITY = 1.0;
 const GLOW_SPREAD = 1.0;
-const THEME_SETTINGS_ID = 'alibi85.blade-runner';
+const THEME_SETTINGS_ID = 'blade runner';
 
 interface SemanticSpan {
   line: number;
