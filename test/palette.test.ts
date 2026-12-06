@@ -31,7 +31,7 @@ test('all 5 glow tiers match canonical Blade Runner optical table', () => {
   assert.equal(lookupGlowTier('#FEF998', true), 'SUBTLE');
   assert.equal(lookupGlowTier('#20C8B0', true), 'WIDEST');
   assert.equal(lookupGlowTier('#55A2FF'), 'SHIMMER');
-  assert.equal(getAllGlowingColors().length, 17);
+  assert.equal(getAllGlowingColors().length, 15);
 
   assert.ok(GLOW_TIERS.WIDEST.outerGain > GLOW_TIERS.STRONG.outerGain);
   assert.ok(GLOW_TIERS.STRONG.outerGain > GLOW_TIERS.BALANCED.outerGain);

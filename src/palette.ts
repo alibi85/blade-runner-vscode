@@ -97,7 +97,7 @@ export const GLOW_COLOR_ENTRIES: readonly GlowColorEntry[] = [
   // WIDEST — teal / cyan / green accents
   { id: 'teal', hex: '#72E7CC', shadowHex: '#65FFBC', tier: 'WIDEST' },
   { id: 'green', hex: '#34BA9A', shadowHex: '#2CFFA2', tier: 'WIDEST' },
-  { id: 'cyan', hex: '#20C8D0', shadowHex: '#1AFFE8', tier: 'WIDEST' },
+  { id: 'cyan', hex: '#1DB6BD', shadowHex: '#1AFFE8', tier: 'WIDEST' },
   { id: 'accent', hex: '#20C8B0', shadowHex: '#1AFFB5', tier: 'WIDEST' },
 
   // STRONG — pink / coral / red / neon magenta / diagnostics
@@ -108,8 +108,6 @@ export const GLOW_COLOR_ENTRIES: readonly GlowColorEntry[] = [
   { id: 'error', hex: '#FF0040', shadowHex: '#FF1530', tier: 'STRONG' },
   { id: 'cursor', hex: '#FF2870', shadowHex: '#FF1F4C', tier: 'STRONG' },
   { id: 'ansiRed', hex: '#F2245C', shadowHex: '#FF1D40', tier: 'STRONG' },
-  { id: 'brightRed', hex: '#FF6488', shadowHex: '#FF455F', tier: 'STRONG' },
-  { id: 'brightMagenta', hex: '#FF88B4', shadowHex: '#FF6787', tier: 'STRONG' },
 
   // BALANCED — gold / amber
   { id: 'gold', hex: '#FFD088', shadowHex: '#FFB85F', tier: 'BALANCED' },

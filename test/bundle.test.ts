@@ -129,7 +129,7 @@ test('bundled dist/extension.js activates only on Blade Runner, clears before di
     });
 
     assert.deepEqual([...registeredCommands.keys()], ['bladeRunner.toggleGlow']);
-    assert.equal(createdDecorations.length, 19);
+    assert.equal(createdDecorations.length, 17);
     assert.equal(disposedDecorations.length, 0);
     for (const d of createdDecorations) {
       assert.equal('fontWeight' in d, false);
@@ -145,23 +145,23 @@ test('bundled dist/extension.js activates only on Blade Runner, clears before di
     events.length = 0;
     currentTheme = 'Default Dark Modern';
     activeColorThemeListener?.();
-    assert.equal(disposedDecorations.length, 19);
-    assert.equal(events.filter((e) => e === 'clear').length, 19);
-    assert.equal(events.filter((e) => e === 'dispose').length, 19);
+    assert.equal(disposedDecorations.length, 17);
+    assert.equal(events.filter((e) => e === 'clear').length, 17);
+    assert.equal(events.filter((e) => e === 'dispose').length, 17);
     assert.ok(events.lastIndexOf('clear') < events.indexOf('dispose'));
 
     // Switching back to Blade Runner rebuilds the 19 decorations.
     currentTheme = 'Blade Runner';
     configListener?.({ affectsConfiguration: (k) => k === 'workbench.colorTheme' });
-    assert.equal(createdDecorations.length, 38);
+    assert.equal(createdDecorations.length, 34);
 
     // Previewing a light theme clears & disposes immediately via ColorThemeKind check.
     activeColorTheme.kind = 1;
     activeColorThemeListener?.();
-    assert.equal(disposedDecorations.length, 38);
+    assert.equal(disposedDecorations.length, 34);
 
     ext.deactivate();
-    assert.equal(disposedDecorations.length, 38);
+    assert.equal(disposedDecorations.length, 34);
   } finally {
     modAny._load = originalLoad;
   }
