@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4
+
+- Cut VSIX package size by 70% (~310 KB → ~93 KB) across both Visual Studio Marketplace and Open VSX by removing the bundled `onig.wasm`, optimizing `icon.png` while preserving Display P3, and tightening VSIX compression.
+- Accelerated syntax glow tokenization, scrolling, and typing with binary `tokenizeLine2` span caching, incremental edit convergence, viewport-scoped semantic token decoding, two-pointer semantic subtraction, split-editor-safe timers, and active-bucket decoration updates.
+- Updated the ANSI 0–15 terminal palette with warmer yellow (`#FFD088`), crisper cyan (`#1DB6BD`), and refreshed bright accents.
+
 ## 1.0.3
 
 - Replaced Cursor and Windsurf references with Grok Build and Devin, and removed the Glass Agents note.
