@@ -10,3 +10,4 @@ icon.svg
 .gitignore
 design/**
 assets/**
+scripts/**

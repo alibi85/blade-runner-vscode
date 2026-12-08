@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'node:module';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -164,5 +166,210 @@ test('bundled dist/extension.js activates only on Blade Runner, clears before di
     assert.equal(disposedDecorations.length, 34);
   } finally {
     modAny._load = originalLoad;
+  }
+});
+
+test('bundled dist/extension.js is zero-WASM, splits adjacent brackets/operators, subtracts semantic tokens, converges on edits, and skips unchanged empty buckets', async () => {
+  assert.equal(fs.existsSync(path.join(rootDir, 'dist', 'onig.wasm')), false, 'dist/onig.wasm must not be bundled');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-glow-test-'));
+  const grammarPath = path.join(tmpDir, 'mini.tmLanguage.json');
+  fs.writeFileSync(
+    grammarPath,
+    JSON.stringify({
+      scopeName: 'source.mini',
+      patterns: [
+        { begin: '/\\*', end: '\\*/', name: 'comment.block.mini' },
+        { match: '\\b(return|if)\\b', name: 'keyword.control.mini' },
+        { match: '\\b[a-z_][a-z0-9_]*(?=\\()', name: 'entity.name.function.mini' },
+        { match: '[()\\[\\]{}]+', name: 'meta.brace.round.mini' },
+        { match: '[:=!]', name: 'keyword.operator.mini' },
+      ],
+    }),
+  );
+
+  let onDocChangeCb: ((e: unknown) => void) | undefined;
+  const modAny = Module as unknown as {
+    _load: (request: string, parent: unknown, isMain: boolean) => unknown;
+  };
+  const originalLoad = modAny._load;
+
+  const semLegend = {
+    tokenTypes: ['variable', 'function'],
+    tokenModifiers: ['readonly'],
+  };
+  // Line 0: `foo(): return` -> mark `foo` (0..3) as crisp `variable` so semantic overrides TM function glow!
+  let semData = new Uint32Array([0, 0, 3, 0, 0]);
+  const visibleEditors: unknown[] = [];
+
+  modAny._load = function (request: string, parent: unknown, isMain: boolean) {
+    if (request === 'vscode') {
+      return {
+        ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
+        DecorationRangeBehavior: { ClosedClosed: 1 },
+        Range: class Range {
+          startLine: number;
+          startChar: number;
+          endLine: number;
+          endChar: number;
+          constructor(sl: number, sc: number, el: number, ec: number) {
+            this.startLine = sl;
+            this.startChar = sc;
+            this.endLine = el;
+            this.endChar = ec;
+          }
+        },
+        extensions: {
+          all: [
+            {
+              extensionPath: tmpDir,
+              packageJSON: {
+                contributes: {
+                  grammars: [{ language: 'mini', scopeName: 'source.mini', path: 'mini.tmLanguage.json' }],
+                },
+              },
+            },
+          ],
+        },
+        window: {
+          activeColorTheme: { kind: 2 },
+          get visibleTextEditors() {
+            return visibleEditors;
+          },
+          onDidChangeActiveTextEditor: () => ({ dispose() {} }),
+          onDidChangeVisibleTextEditors: () => ({ dispose() {} }),
+          onDidChangeTextEditorVisibleRanges: () => ({ dispose() {} }),
+          onDidChangeActiveColorTheme: () => ({ dispose() {} }),
+          createTextEditorDecorationType: (opts: { textDecoration: string }) => ({
+            css: opts.textDecoration,
+            dispose() {},
+          }),
+          setStatusBarMessage: () => ({ dispose() {} }),
+        },
+        workspace: {
+          onDidChangeTextDocument: (cb: (e: unknown) => void) => {
+            onDocChangeCb = cb;
+            return { dispose() {} };
+          },
+          onDidCloseTextDocument: () => ({ dispose() {} }),
+          onDidChangeConfiguration: () => ({ dispose() {} }),
+          getConfiguration: (section: string) => ({
+            get: (key: string, def: unknown) => (section === 'workbench' && key === 'colorTheme' ? 'Blade Runner' : def),
+          }),
+        },
+        commands: {
+          registerCommand: () => ({ dispose() {} }),
+          executeCommand: async (cmd: string) => {
+            if (cmd === 'vscode.provideDocumentSemanticTokensLegend') {
+              return semLegend;
+            }
+            if (cmd === 'vscode.provideDocumentSemanticTokens') {
+              return { data: semData };
+            }
+            return undefined;
+          },
+        },
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    const req = Module.createRequire(import.meta.url);
+    const bundlePath = path.join(rootDir, 'dist', 'extension.js');
+    delete req.cache[bundlePath];
+    const ext = req(bundlePath) as {
+      activate: (ctx: {
+        extensionPath: string;
+        subscriptions: Array<{ updateEditor?: (e: unknown) => Promise<void>; dispose: () => void }>;
+        globalState: { get: <T>(k: string, d: T) => T; update: (k: string, v: unknown) => Promise<void> };
+      }) => void;
+      deactivate: () => void;
+    };
+
+    const ctx = {
+      extensionPath: rootDir,
+      subscriptions: [] as Array<{ updateEditor?: (e: unknown) => Promise<void>; dispose: () => void }>,
+      globalState: { get: <T>(_k: string, d: T) => d, update: async () => {} },
+    };
+    ext.activate(ctx);
+    const controller = ctx.subscriptions[0] as unknown as {
+      updateEditor: (e: unknown) => Promise<void>;
+    };
+
+    const lines = ['foo(): return', 'bar()'];
+    let version = 1;
+    const doc = {
+      uri: { toString: () => 'file:///mini.mini' },
+      languageId: 'mini',
+      get version() {
+        return version;
+      },
+      get lineCount() {
+        return lines.length;
+      },
+      lineAt: (i: number) => ({ text: lines[i] }),
+    };
+
+    let setCalls = 0;
+    const applied = new Map<string, Array<{ startLine: number; startChar: number; endChar: number }>>();
+    const editor = {
+      document: doc,
+      visibleRanges: [{ start: { line: 0 }, end: { line: 1 } }],
+      setDecorations(dec: { css: string }, ranges: Array<{ startLine: number; startChar: number; endChar: number }>) {
+        setCalls++;
+        applied.set(dec.css, ranges);
+      },
+    };
+    visibleEditors.push(editor);
+
+    await controller.updateEditor(editor);
+
+    // 1. Only active buckets received setDecorations (skipped empty buckets!)
+    assert.ok(setCalls < 17, `expected bitmask to skip empty buckets, got ${setCalls} calls`);
+
+    const allSpans: Array<{ line: number; text: string; isBracket: boolean }> = [];
+    for (const [css, ranges] of applied.entries()) {
+      const isBracket = css.includes('oklch(from currentColor');
+      for (const r of ranges) {
+        allSpans.push({ line: r.startLine, text: lines[r.startLine].slice(r.startChar, r.endChar), isBracket });
+      }
+    }
+
+    // 2. Semantic crisp `variable` suppressed TM glow on `foo` (line 0), while `bar` (line 1) still glows
+    assert.equal(allSpans.some((s) => s.line === 0 && s.text === 'foo'), false);
+    assert.equal(allSpans.some((s) => s.line === 1 && s.text === 'bar'), true);
+    // 3. Adjacent `():` split into rainbow bracket `()` and fixed blue operator `:`
+    assert.equal(allSpans.some((s) => s.line === 0 && s.text === '()' && s.isBracket), true);
+    assert.equal(allSpans.some((s) => s.line === 0 && s.text === ':' && !s.isBracket), true);
+    assert.equal(allSpans.some((s) => s.line === 0 && s.text === 'return'), true);
+
+    // 4. Opening a multi-line comment on line 0 propagates downward and suppresses glow on line 1!
+    lines[0] = '/* open comment';
+    version++;
+    semData = new Uint32Array(0);
+    onDocChangeCb?.({
+      document: doc,
+      contentChanges: [{ range: { start: { line: 0 }, end: { line: 0 } }, text: lines[0] }],
+    });
+    setCalls = 0;
+    await controller.updateEditor(editor);
+
+    let remainingGlowing = 0;
+    for (const ranges of applied.values()) {
+      remainingGlowing += ranges.length;
+    }
+    assert.equal(remainingGlowing, 0, 'multi-line comment must propagate to suppress glow on line 1');
+    assert.ok(setCalls > 0 && setCalls < 17, 'previously active buckets must be cleared without touching untouched buckets');
+
+    // 5. Third paint with no active buckets emits ZERO setDecorations calls
+    setCalls = 0;
+    await controller.updateEditor(editor);
+    assert.equal(setCalls, 0);
+
+    ext.deactivate();
+  } finally {
+    modAny._load = originalLoad;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

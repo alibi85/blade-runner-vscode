@@ -62,10 +62,10 @@
     "typecheck": "tsc --noEmit",
     "build": "node esbuild.mjs",
     "test": "npm run build && node --experimental-strip-types --test test/*.test.ts",
-    "package": "npm run build && vsce package --no-dependencies"
+    "package": "npm run build && node scripts/pack-vsix.mjs"
   },
   "dependencies": {
-    "vscode-oniguruma": "^2.0.1",
+    "@shikijs/engine-javascript": "^4.6.1",
     "vscode-textmate": "^9.2.0"
   },
   "devDependencies": {

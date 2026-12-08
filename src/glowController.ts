@@ -1,55 +1,166 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { GrammarRegistry } from './grammarRegistry.ts';
 import {
-  BRACKET_GLOW_KEY,
-  YELLOW_SUBTLE_KEY,
+  BRACKET_GLOW_INDEX,
+  GLOW_BUCKET_COUNT,
+  GLOW_COLOR_ENTRIES,
+  OPERATOR_BLUE_INDEX,
   buildBracketGlowDecorationCss,
   buildGlowDecorationCss,
-  getAllGlowingColors,
-  isBracketText,
-  lookupGlowTier,
+  isBlankRange,
+  isBracketRange,
 } from './palette.ts';
-import { BladeRunnerScopeMatcher, ThemeDefinition } from './scopeMatcher.ts';
+import {
+  BladeRunnerScopeMatcher,
+  SEMANTIC_NO_MATCH,
+  type CompiledSemanticLookup,
+  type ThemeDefinition,
+} from './scopeMatcher.ts';
+import { GrammarRegistry } from './grammarRegistry.ts';
 
-const GLOW_INTENSITY = 1.0;
-const GLOW_SPREAD = 1.0;
-const THEME_SETTINGS_ID = 'blade runner';
-
-interface SemanticSpan {
-  line: number;
-  startChar: number;
-  endChar: number;
-  color: string;
-  italic: boolean;
-}
-
-interface SemanticCacheEntry {
-  version: number;
-  spansByLine: Map<number, SemanticSpan[]>;
+interface CachedSemanticDoc {
+  readonly version: number;
+  readonly languageId: string;
+  readonly data: Uint32Array;
+  readonly lookup: CompiledSemanticLookup;
+  /** Packed checkpoints `[dataIndex, line, startChar, ...]` every CHECKPOINT_TOKEN_STRIDE tokens. */
+  readonly checkpoints: Int32Array | null;
 }
 
 const VIEWPORT_BUFFER_LINES = 25;
-const DEBOUNCE_MS = 40;
+const DEBOUNCE_MS = 25;
+const THEME_SETTINGS_ID = 'blade runner';
+const GLOW_INTENSITY = 1.0;
+const GLOW_SPREAD = 1.0;
+const CHECKPOINT_TOKEN_STRIDE = 64;
+const CHECKPOINT_DATA_STRIDE = CHECKPOINT_TOKEN_STRIDE * 5;
+const EMPTY_RANGES: readonly vscode.Range[] = [];
+
+function buildSemanticCheckpoints(data: Uint32Array): Int32Array | null {
+  if (data.length < CHECKPOINT_DATA_STRIDE) {
+    return null;
+  }
+  const count = Math.floor(data.length / CHECKPOINT_DATA_STRIDE);
+  const checkpoints = new Int32Array(count * 3);
+  let line = 0;
+  let startChar = 0;
+  let cpIdx = 0;
+  let nextCheckpoint = CHECKPOINT_DATA_STRIDE;
+
+  for (let i = 0; i + 4 < data.length; i += 5) {
+    const dLine = data[i];
+    const dStart = data[i + 1];
+    line += dLine;
+    startChar = dLine === 0 ? startChar + dStart : dStart;
+    if (i + 5 === nextCheckpoint) {
+      checkpoints[cpIdx] = i + 5;
+      checkpoints[cpIdx + 1] = line;
+      checkpoints[cpIdx + 2] = startChar;
+      cpIdx += 3;
+      nextCheckpoint += CHECKPOINT_DATA_STRIDE;
+    }
+  }
+  return checkpoints;
+}
+
+function extractSemanticViewportSpans(
+  semDoc: CachedSemanticDoc,
+  minLine: number,
+  maxLine: number,
+): Array<number[] | undefined> {
+  const spanCount = maxLine - minLine + 1;
+  const byLine = new Array<number[] | undefined>(spanCount);
+  const data = semDoc.data;
+  const lookup = semDoc.lookup;
+
+  let i = 0;
+  let line = 0;
+  let startChar = 0;
+
+  const cps = semDoc.checkpoints;
+  if (cps !== null && minLine > 0) {
+    let lo = 0;
+    let hi = cps.length / 3 - 1;
+    let best = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const cpLine = cps[mid * 3 + 1];
+      if (cpLine < minLine) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (best >= 0) {
+      i = cps[best * 3];
+      line = cps[best * 3 + 1];
+      startChar = cps[best * 3 + 2];
+    }
+  }
+
+  for (; i + 4 < data.length; i += 5) {
+    const dLine = data[i];
+    const dStart = data[i + 1];
+    line += dLine;
+    if (line > maxLine) {
+      break;
+    }
+    startChar = dLine === 0 ? startChar + dStart : dStart;
+    if (line < minLine) {
+      continue;
+    }
+    const length = data[i + 2];
+    if (length <= 0) {
+      continue;
+    }
+    const bucket = lookup(data[i + 3], data[i + 4]);
+    if (bucket === SEMANTIC_NO_MATCH) {
+      continue;
+    }
+    const rel = line - minLine;
+    let list = byLine[rel];
+    if (!list) {
+      list = [startChar, startChar + length, bucket];
+      byLine[rel] = list;
+    } else {
+      list.push(startChar, startChar + length, bucket);
+    }
+  }
+
+  return byLine;
+}
 
 export class BladeRunnerGlowController implements vscode.Disposable {
   private readonly matcher: BladeRunnerScopeMatcher;
   private readonly grammars: GrammarRegistry;
-  private readonly decorations = new Map<string, vscode.TextEditorDecorationType>();
-  private readonly semanticCache = new Map<string, SemanticCacheEntry>();
-  private readonly pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly decorationList: Array<vscode.TextEditorDecorationType | null> = new Array(
+    GLOW_BUCKET_COUNT,
+  ).fill(null);
+  private hasDecorations = false;
+  private readonly pendingTimers = new Map<vscode.TextEditor, ReturnType<typeof setTimeout>>();
+  private readonly semanticCache = new Map<string, CachedSemanticDoc>();
+  private readonly compiledLookups = new WeakMap<
+    vscode.SemanticTokensLegend,
+    Map<string, CompiledSemanticLookup>
+  >();
+  private editorActiveMask = new WeakMap<vscode.TextEditor, number>();
   private readonly disposables: vscode.Disposable[] = [];
   private glowEnabled: boolean;
+  private themeActive = false;
   private generation = 0;
   private disposed = false;
 
   constructor(extensionPath: string, initialGlowEnabled = true) {
     this.glowEnabled = initialGlowEnabled;
     const themePath = path.join(extensionPath, 'themes', 'blade-runner-color-theme.json');
-    const themeDef = JSON.parse(fs.readFileSync(themePath, 'utf8')) as ThemeDefinition;
+    const themeDef = JSON.parse(fs.readFileSync(themePath, 'utf8')) as ThemeDefinition & {
+      name?: string;
+      colors?: Record<string, string>;
+    };
     this.matcher = new BladeRunnerScopeMatcher(themeDef);
-    this.grammars = new GrammarRegistry(extensionPath);
+    this.grammars = new GrammarRegistry(themeDef);
 
     this.disposables.push(
       vscode.window.onDidChangeActiveTextEditor((editor) => {
@@ -58,6 +169,13 @@ export class BladeRunnerGlowController implements vscode.Disposable {
         }
       }),
       vscode.window.onDidChangeVisibleTextEditors((editors) => {
+        const visibleSet = new Set(editors);
+        for (const [ed, timer] of this.pendingTimers.entries()) {
+          if (!visibleSet.has(ed)) {
+            clearTimeout(timer);
+            this.pendingTimers.delete(ed);
+          }
+        }
         for (const editor of editors) {
           this.scheduleUpdate(editor, 0);
         }
@@ -67,13 +185,11 @@ export class BladeRunnerGlowController implements vscode.Disposable {
       }),
       vscode.workspace.onDidChangeTextDocument((event) => {
         const uri = event.document.uri.toString();
-        let minLine = Number.MAX_SAFE_INTEGER;
-        for (const change of event.contentChanges) {
-          if (change.range.start.line < minLine) {
-            minLine = change.range.start.line;
-          }
+        if (event.contentChanges.length > 0) {
+          this.grammars.applyDocumentChanges(uri, event.contentChanges);
+        } else {
+          this.grammars.invalidateDocument(uri, 0);
         }
-        this.grammars.invalidateDocument(uri, minLine === Number.MAX_SAFE_INTEGER ? 0 : minLine);
         this.semanticCache.delete(uri);
         for (const editor of vscode.window.visibleTextEditors) {
           if (editor.document === event.document) {
@@ -85,10 +201,11 @@ export class BladeRunnerGlowController implements vscode.Disposable {
         const uri = doc.uri.toString();
         this.grammars.deleteDocument(uri);
         this.semanticCache.delete(uri);
-        const timer = this.pendingTimers.get(uri);
-        if (timer) {
-          clearTimeout(timer);
-          this.pendingTimers.delete(uri);
+        for (const [ed, timer] of this.pendingTimers.entries()) {
+          if (ed.document === doc) {
+            clearTimeout(timer);
+            this.pendingTimers.delete(ed);
+          }
         }
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
@@ -132,6 +249,13 @@ export class BladeRunnerGlowController implements vscode.Disposable {
     return wb.get<string>('colorTheme', '');
   }
 
+  private computeThemeActive(): boolean {
+    if (!this.glowEnabled || vscode.window.activeColorTheme.kind !== vscode.ColorThemeKind.Dark) {
+      return false;
+    }
+    return this.getConfiguredThemeName().trim().toLowerCase() === THEME_SETTINGS_ID;
+  }
+
   isGlowEnabled(): boolean {
     return this.glowEnabled;
   }
@@ -144,54 +268,50 @@ export class BladeRunnerGlowController implements vscode.Disposable {
     this.refreshAll();
   }
 
-  private isBladeRunnerThemeActive(): boolean {
-    if (!this.glowEnabled || vscode.window.activeColorTheme.kind !== vscode.ColorThemeKind.Dark) {
-      return false;
-    }
-    return this.getConfiguredThemeName().trim().toLowerCase() === THEME_SETTINGS_ID;
-  }
-
   private disposeDecorations(): void {
-    for (const dec of this.decorations.values()) {
-      dec.dispose();
+    for (let i = 0; i < GLOW_BUCKET_COUNT; i++) {
+      const dec = this.decorationList[i];
+      if (dec) {
+        dec.dispose();
+        this.decorationList[i] = null;
+      }
     }
-    this.decorations.clear();
+    this.hasDecorations = false;
+    this.editorActiveMask = new WeakMap<vscode.TextEditor, number>();
   }
 
   private rebuildDecorations(): void {
     this.disposeDecorations();
-    if (!this.isBladeRunnerThemeActive()) {
+    if (!this.themeActive) {
       return;
     }
-    for (const hex of getAllGlowingColors()) {
-      const css = buildGlowDecorationCss(hex, GLOW_INTENSITY, GLOW_SPREAD);
+    for (let i = 0; i < GLOW_COLOR_ENTRIES.length; i++) {
+      const css = buildGlowDecorationCss(GLOW_COLOR_ENTRIES[i].hex, GLOW_INTENSITY, GLOW_SPREAD);
       if (!css) {
         continue;
       }
       // Deliberately set ONLY textDecoration (no fontWeight / fontStyle) to avoid
       // VS Code inline-decoration rendering bugs while keeping zero layout shift.
-      const dec = vscode.window.createTextEditorDecorationType({
+      this.decorationList[i] = vscode.window.createTextEditorDecorationType({
         textDecoration: css,
         rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
       });
-      this.decorations.set(hex, dec);
     }
     const yellowSubtleCss = buildGlowDecorationCss('#FEF998', GLOW_INTENSITY, GLOW_SPREAD, true);
     if (yellowSubtleCss) {
-      const yellowSubtleDec = vscode.window.createTextEditorDecorationType({
+      this.decorationList[GLOW_COLOR_ENTRIES.length] = vscode.window.createTextEditorDecorationType({
         textDecoration: yellowSubtleCss,
         rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
       });
-      this.decorations.set(YELLOW_SUBTLE_KEY, yellowSubtleDec);
     }
     const bracketCss = buildBracketGlowDecorationCss(GLOW_INTENSITY, GLOW_SPREAD);
     if (bracketCss) {
-      const bracketDec = vscode.window.createTextEditorDecorationType({
+      this.decorationList[BRACKET_GLOW_INDEX] = vscode.window.createTextEditorDecorationType({
         textDecoration: bracketCss,
         rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
       });
-      this.decorations.set(BRACKET_GLOW_KEY, bracketDec);
     }
+    this.hasDecorations = true;
   }
 
   private cancelPendingTimers(): void {
@@ -207,8 +327,9 @@ export class BladeRunnerGlowController implements vscode.Disposable {
     }
     this.generation++;
     this.cancelPendingTimers();
+    this.themeActive = this.computeThemeActive();
 
-    if (!this.isBladeRunnerThemeActive()) {
+    if (!this.themeActive) {
       for (const editor of vscode.window.visibleTextEditors) {
         this.clearEditor(editor);
       }
@@ -216,7 +337,7 @@ export class BladeRunnerGlowController implements vscode.Disposable {
       return;
     }
 
-    if (this.decorations.size === 0) {
+    if (!this.hasDecorations) {
       this.rebuildDecorations();
     }
     for (const editor of vscode.window.visibleTextEditors) {
@@ -225,36 +346,56 @@ export class BladeRunnerGlowController implements vscode.Disposable {
   }
 
   private clearEditor(editor: vscode.TextEditor): void {
-    for (const dec of this.decorations.values()) {
-      editor.setDecorations(dec, []);
+    for (let i = 0; i < GLOW_BUCKET_COUNT; i++) {
+      const dec = this.decorationList[i];
+      if (dec) {
+        editor.setDecorations(dec, EMPTY_RANGES);
+      }
     }
+    this.editorActiveMask.delete(editor);
   }
 
   private scheduleUpdate(editor: vscode.TextEditor, delayMs: number): void {
-    if (this.disposed || !this.isBladeRunnerThemeActive()) {
+    if (this.disposed || !this.themeActive) {
       return;
     }
-    const key = editor.document.uri.toString();
-    const existing = this.pendingTimers.get(key);
+    const existing = this.pendingTimers.get(editor);
     if (existing) {
       clearTimeout(existing);
     }
     const run = () => {
-      this.pendingTimers.delete(key);
+      this.pendingTimers.delete(editor);
       void this.updateEditor(editor);
     };
     if (delayMs <= 0) {
       run();
     } else {
-      this.pendingTimers.set(key, setTimeout(run, delayMs));
+      this.pendingTimers.set(editor, setTimeout(run, delayMs));
     }
   }
 
-  private async getSemanticSpans(document: vscode.TextDocument): Promise<Map<number, SemanticSpan[]> | null> {
+  private getCompiledLookup(
+    legend: vscode.SemanticTokensLegend,
+    languageId: string,
+  ): CompiledSemanticLookup {
+    let byLang = this.compiledLookups.get(legend);
+    if (!byLang) {
+      byLang = new Map<string, CompiledSemanticLookup>();
+      this.compiledLookups.set(legend, byLang);
+    }
+    let fn = byLang.get(languageId);
+    if (!fn) {
+      fn = this.matcher.compileSemanticLookup(legend, languageId);
+      byLang.set(languageId, fn);
+    }
+    return fn;
+  }
+
+  private async getSemanticDoc(document: vscode.TextDocument): Promise<CachedSemanticDoc | null> {
     const uri = document.uri.toString();
     const cached = this.semanticCache.get(uri);
-    if (cached && cached.version === document.version) {
-      return cached.spansByLine;
+    if (cached && cached.version === document.version && cached.languageId === document.languageId) {
+      return cached;
     }
 
     try {
@@ -272,75 +413,32 @@ export class BladeRunnerGlowController implements vscode.Disposable {
       if (!tokens || !tokens.data || tokens.data.length === 0) {
         return null;
       }
-
-      const spansByLine = new Map<number, SemanticSpan[]>();
-      const data = tokens.data;
-      let line = 0;
-      let startChar = 0;
-
-      for (let i = 0; i + 4 < data.length; i += 5) {
-        const deltaLine = data[i];
-        const deltaStart = data[i + 1];
-        const length = data[i + 2];
-        const tokenTypeIdx = data[i + 3];
-        const modifierBits = data[i + 4];
-
-        line += deltaLine;
-        startChar = deltaLine === 0 ? startChar + deltaStart : deltaStart;
-
-        const tokenType = legend.tokenTypes[tokenTypeIdx];
-        if (!tokenType || length <= 0) {
-          continue;
-        }
-        const modifiers: string[] = [];
-        if (modifierBits !== 0) {
-          for (let bit = 0; bit < legend.tokenModifiers.length; bit++) {
-            if ((modifierBits & (1 << bit)) !== 0) {
-              modifiers.push(legend.tokenModifiers[bit]);
-            }
-          }
-        }
-
-        const resolved = this.matcher.resolveSemanticToken(tokenType, modifiers, document.languageId);
-        if (!resolved) {
-          continue;
-        }
-        let list = spansByLine.get(line);
-        if (!list) {
-          list = [];
-          spansByLine.set(line, list);
-        }
-        list.push({
-          line,
-          startChar,
-          endChar: startChar + length,
-          color: resolved.color,
-          italic: resolved.italic,
-        });
-      }
-
-      this.semanticCache.set(uri, { version: document.version, spansByLine });
-      return spansByLine;
+      const lookup = this.getCompiledLookup(legend, document.languageId);
+      const doc: CachedSemanticDoc = {
+        version: document.version,
+        languageId: document.languageId,
+        data: tokens.data,
+        lookup,
+        checkpoints: buildSemanticCheckpoints(tokens.data),
+      };
+      this.semanticCache.set(uri, doc);
+      return doc;
     } catch {
       return null;
     }
   }
 
   private async updateEditor(editor: vscode.TextEditor): Promise<void> {
-    if (this.disposed || !this.isBladeRunnerThemeActive()) {
+    if (this.disposed || !this.themeActive) {
       return;
     }
     const document = editor.document;
-    if (editor.visibleRanges.length === 0) {
+    if (editor.visibleRanges.length === 0 || document.lineCount === 0) {
       return;
     }
 
     const generationAtStart = this.generation;
     const versionAtStart = document.version;
-    const buckets = new Map<string, vscode.Range[]>();
-    for (const hex of this.decorations.keys()) {
-      buckets.set(hex, []);
-    }
 
     // Merge visible ranges with scroll buffer
     let minLine = document.lineCount - 1;
@@ -350,96 +448,124 @@ export class BladeRunnerGlowController implements vscode.Disposable {
       maxLine = Math.max(maxLine, Math.min(document.lineCount - 1, vr.end.line + VIEWPORT_BUFFER_LINES));
     }
 
-    const [tmTokensByLine, semanticByLine] = await Promise.all([
-      this.grammars.tokenizeRange(document, minLine, maxLine),
-      this.getSemanticSpans(document),
+    const [tmSpansByLine, semDoc] = await Promise.all([
+      this.grammars.tokenizeGlowRange(document, minLine, maxLine),
+      this.getSemanticDoc(document),
     ]);
 
-    if (this.disposed || generationAtStart !== this.generation || document.version !== versionAtStart || !this.isBladeRunnerThemeActive()) {
+    if (
+      this.disposed ||
+      generationAtStart !== this.generation ||
+      document.version !== versionAtStart ||
+      !this.themeActive
+    ) {
       return;
     }
 
+    const buckets: vscode.Range[][] = new Array(GLOW_BUCKET_COUNT);
+    for (let i = 0; i < GLOW_BUCKET_COUNT; i++) {
+      buckets[i] = [];
+    }
+
+    const semByLine = semDoc ? extractSemanticViewportSpans(semDoc, minLine, maxLine) : null;
+
     for (let line = minLine; line <= maxLine; line++) {
-      const semanticSpans = semanticByLine?.get(line) ?? [];
-      const tmTokens = tmTokensByLine.get(line);
+      const semSpans = semByLine ? semByLine[line - minLine] : undefined;
+      const tmSpans = tmSpansByLine ? tmSpansByLine[line] : null;
 
-      const lineText = document.lineAt(line).text;
-
-      // Emit glowing semantic tokens first (compiler-accurate)
-      for (const span of semanticSpans) {
-        if (lookupGlowTier(span.color, span.italic)) {
-          const targetKey =
-            span.color === '#55A2FF' && isBracketText(lineText.slice(span.startChar, span.endChar))
-              ? BRACKET_GLOW_KEY
-              : span.color === '#FEF998' && span.italic
-                ? YELLOW_SUBTLE_KEY
-                : span.color;
-          buckets.get(targetKey)?.push(new vscode.Range(line, span.startChar, line, span.endChar));
+      if (!semSpans) {
+        if (!tmSpans) {
+          continue;
         }
-      }
-
-      if (!tmTokens) {
+        for (let t = 0; t < tmSpans.length; t += 3) {
+          buckets[tmSpans[t + 2]].push(new vscode.Range(line, tmSpans[t], line, tmSpans[t + 1]));
+        }
         continue;
       }
 
-      for (const tok of tmTokens) {
-        const start = tok.startIndex;
-        const end = tok.endIndex;
-        if (end <= start) {
-          continue;
-        }
-        // Skip pure whitespace tokens
-        if (!/\S/.test(lineText.slice(start, end))) {
-          continue;
-        }
-        const glowTok = this.matcher.resolveTextMateGlowToken(tok.scopes);
-        if (!glowTok) {
-          continue;
-        }
-        // Subtract any LSP semantic token spans so compiler-accurate semantic tokens own
-        // crispness/glow without dropping adjacent punctuation or operators.
-        let segments: Array<[number, number]> = [[start, end]];
-        for (const span of semanticSpans) {
-          if (span.endChar <= start || span.startChar >= end) {
-            continue;
+      const lineText = document.lineAt(line).text;
+      const semLen = semSpans.length;
+
+      // Emit glowing semantic tokens first (compiler-accurate)
+      for (let s = 0; s < semLen; s += 3) {
+        let bucket = semSpans[s + 2];
+        if (bucket >= 0) {
+          const start = semSpans[s];
+          const end = semSpans[s + 1];
+          if (bucket === OPERATOR_BLUE_INDEX && isBracketRange(lineText, start, end)) {
+            bucket = BRACKET_GLOW_INDEX;
           }
-          const next: Array<[number, number]> = [];
-          for (const [segStart, segEnd] of segments) {
-            if (span.endChar <= segStart || span.startChar >= segEnd) {
-              next.push([segStart, segEnd]);
-            } else {
-              if (segStart < span.startChar) {
-                next.push([segStart, span.startChar]);
-              }
-              if (span.endChar < segEnd) {
-                next.push([span.endChar, segEnd]);
-              }
+          buckets[bucket].push(new vscode.Range(line, start, line, end));
+        }
+      }
+
+      if (!tmSpans) {
+        continue;
+      }
+
+      // Two-pointer O(T + S) subtraction of semantic spans from TextMate glow spans
+      let si = 0;
+      for (let t = 0; t < tmSpans.length; t += 3) {
+        const start = tmSpans[t];
+        const end = tmSpans[t + 1];
+        const bucket = tmSpans[t + 2];
+
+        while (si < semLen && semSpans[si + 1] <= start) {
+          si += 3;
+        }
+        if (si >= semLen || semSpans[si] >= end) {
+          buckets[bucket].push(new vscode.Range(line, start, line, end));
+          continue;
+        }
+
+        const isOpOrBracket = bucket === OPERATOR_BLUE_INDEX || bucket === BRACKET_GLOW_INDEX;
+        let cur = start;
+        for (let j = si; j < semLen && semSpans[j] < end; j += 3) {
+          const ss = semSpans[j];
+          const se = semSpans[j + 1];
+          if (ss > cur && !isBlankRange(lineText, cur, ss)) {
+            const targetBucket = isOpOrBracket
+              ? isBracketRange(lineText, cur, ss)
+                ? BRACKET_GLOW_INDEX
+                : OPERATOR_BLUE_INDEX
+              : bucket;
+            buckets[targetBucket].push(new vscode.Range(line, cur, line, ss));
+          }
+          if (se > cur) {
+            cur = se;
+            if (cur >= end) {
+              break;
             }
           }
-          segments = next;
-          if (segments.length === 0) {
-            break;
-          }
         }
-        for (const [segStart, segEnd] of segments) {
-          const segText = lineText.slice(segStart, segEnd);
-          if (!/\S/.test(segText)) {
-            continue;
-          }
-          const targetKey =
-            glowTok.color === '#55A2FF' && isBracketText(segText)
-              ? BRACKET_GLOW_KEY
-              : glowTok.color === '#FEF998' && glowTok.italic
-                ? YELLOW_SUBTLE_KEY
-                : glowTok.color;
-          buckets.get(targetKey)?.push(new vscode.Range(line, segStart, line, segEnd));
+        if (cur < end && !isBlankRange(lineText, cur, end)) {
+          const targetBucket = isOpOrBracket
+            ? isBracketRange(lineText, cur, end)
+              ? BRACKET_GLOW_INDEX
+              : OPERATOR_BLUE_INDEX
+            : bucket;
+          buckets[targetBucket].push(new vscode.Range(line, cur, line, end));
         }
       }
     }
 
-    for (const [hex, dec] of this.decorations.entries()) {
-      editor.setDecorations(dec, buckets.get(hex) ?? []);
+    const prevMask = this.editorActiveMask.get(editor) ?? 0;
+    let nextMask = 0;
+    for (let i = 0; i < GLOW_BUCKET_COUNT; i++) {
+      const dec = this.decorationList[i];
+      if (!dec) {
+        continue;
+      }
+      const ranges = buckets[i];
+      const bit = 1 << i;
+      if (ranges.length > 0) {
+        nextMask |= bit;
+        editor.setDecorations(dec, ranges);
+      } else if ((prevMask & bit) !== 0) {
+        editor.setDecorations(dec, EMPTY_RANGES);
+      }
     }
+    this.editorActiveMask.set(editor, nextMask);
   }
 
   dispose(): void {

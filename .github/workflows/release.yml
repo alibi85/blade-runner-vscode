@@ -49,7 +49,7 @@ jobs:
             if (out === s) throw new Error("Aylin link not found in README.md");
             fs.writeFileSync("README.md", out);
           '
-          npx vsce package --no-dependencies -o "blade-runner-glow-${VER}.vsix"
+          node scripts/pack-vsix.mjs -o "blade-runner-glow-${VER}.vsix"
           git checkout -- README.md
           npx vsce publish --packagePath "blade-runner-glow-${VER}.vsix" --pat "$VSCE_PAT"
 
@@ -64,7 +64,7 @@ jobs:
             p.displayName = "Blade Runner";
             fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
           '
-          npx vsce package --no-dependencies -o "blade-runner-glow-${VER}-openvsx.vsix"
+          node scripts/pack-vsix.mjs -o "blade-runner-glow-${VER}-openvsx.vsix"
           git checkout -- package.json
           npx --yes ovsx publish "blade-runner-glow-${VER}-openvsx.vsix" --pat "$OVSX_PAT"
 

@@ -10,7 +10,13 @@ import {
   buildGlowDecorationCss,
   buildTextShadow,
   getAllGlowingColors,
+  BRACKET_GLOW_INDEX,
+  OPERATOR_BLUE_INDEX,
+  YELLOW_SUBTLE_INDEX,
+  isBlankRange,
+  isBracketRange,
   isBracketText,
+  lookupGlowBucketIndex,
   lookupGlowTier,
   normalizeHex,
 } from '../src/palette.ts';
@@ -140,4 +146,23 @@ test('package.json exposes no custom colors or settings, keeps only toggleGlow, 
     Object.keys(theme.colors).filter((k) => k.startsWith('bladeRunner.')),
     [],
   );
+});
+
+test('compact bucket lookup and zero-allocation range helpers match canonical rules', () => {
+  assert.equal(lookupGlowBucketIndex('#72E7CC'), 0);
+  assert.equal(lookupGlowBucketIndex('#fef998', false), 13);
+  assert.equal(lookupGlowBucketIndex('#fef998', true), YELLOW_SUBTLE_INDEX);
+  assert.equal(lookupGlowBucketIndex('#55A2FF'), OPERATOR_BLUE_INDEX);
+  assert.equal(lookupGlowBucketIndex('#E8EEF5'), -1);
+  assert.equal(lookupGlowBucketIndex(null), -1);
+  assert.ok(BRACKET_GLOW_INDEX > YELLOW_SUBTLE_INDEX);
+
+  assert.equal(isBlankRange('   \t  ', 0, 6), true);
+  assert.equal(isBlankRange('  x  ', 0, 2), true);
+  assert.equal(isBlankRange('  x  ', 0, 5), false);
+
+  assert.equal(isBracketRange('foo(): bar', 3, 5), true);
+  assert.equal(isBracketRange('foo(): bar', 3, 6), false);
+  assert.equal(isBracketRange(' (!x) ', 1, 2), true);
+  assert.equal(isBracketRange(' (!x) ', 1, 3), false);
 });

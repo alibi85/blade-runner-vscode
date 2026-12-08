@@ -121,9 +121,20 @@ export const GLOW_COLOR_ENTRIES: readonly GlowColorEntry[] = [
   { id: 'blue', hex: '#55A2FF', shadowHex: '#4299FF', tier: 'SHIMMER' },
 ];
 
+export const YELLOW_SUBTLE_KEY = '#FEF998:italic';
+
 const COLOR_BY_HEX: ReadonlyMap<string, GlowColorEntry> = new Map(
   GLOW_COLOR_ENTRIES.map((e) => [e.hex, e]),
 );
+
+const BUCKET_INDEX_BY_HEX: ReadonlyMap<string, number> = new Map(
+  GLOW_COLOR_ENTRIES.map((e, idx) => [e.hex, idx]),
+);
+
+export const YELLOW_SUBTLE_INDEX = GLOW_COLOR_ENTRIES.length;
+export const BRACKET_GLOW_INDEX = GLOW_COLOR_ENTRIES.length + 1;
+export const GLOW_BUCKET_COUNT = GLOW_COLOR_ENTRIES.length + 2;
+export const OPERATOR_BLUE_INDEX = BUCKET_INDEX_BY_HEX.get('#55A2FF')!;
 
 export function normalizeHex(hex: string): string {
   const trimmed = hex.trim().toUpperCase();
@@ -140,8 +151,6 @@ export function lookupGlowEntry(hex: string | undefined | null): GlowColorEntry 
   return COLOR_BY_HEX.get(normalizeHex(hex)) ?? null;
 }
 
-export const YELLOW_SUBTLE_KEY = '#FEF998:italic';
-
 export function lookupGlowTier(hex: string | undefined | null, isItalic = false): GlowTier | null {
   const entry = lookupGlowEntry(hex);
   if (!entry) {
@@ -151,6 +160,25 @@ export function lookupGlowTier(hex: string | undefined | null, isItalic = false)
     return 'SUBTLE';
   }
   return entry.tier;
+}
+
+/**
+ * Resolves a normalized or raw hex color + italic flag to its compact bucket
+ * index (`0..15`), or `-1` when crisp (non-glowing).
+ */
+export function lookupGlowBucketIndex(hex: string | undefined | null, isItalic = false): number {
+  if (!hex) {
+    return -1;
+  }
+  const norm = normalizeHex(hex);
+  const idx = BUCKET_INDEX_BY_HEX.get(norm);
+  if (idx === undefined) {
+    return -1;
+  }
+  if (norm === '#FEF998' && isItalic) {
+    return YELLOW_SUBTLE_INDEX;
+  }
+  return idx;
 }
 
 export function getAllGlowingColors(): readonly string[] {
@@ -261,15 +289,58 @@ export function buildGlowDecorationCss(
   return `none; -webkit-text-fill-color: ${p3Fill}; text-shadow: ${stops}; text-shadow: ${gatedShadow}`;
 }
 
-const BRACKET_ONLY_RE = /^[()[\]{}]+$/;
+function isWhitespaceCode(c: number): boolean {
+  return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12 || c === 160 || c === 0xfeff;
+}
+
+/**
+ * Zero-allocation check for whether `text[start..end)` contains only whitespace.
+ */
+export function isBlankRange(text: string, start: number, end: number): boolean {
+  const clampedEnd = end < text.length ? end : text.length;
+  for (let i = start; i < clampedEnd; i++) {
+    const c = text.charCodeAt(i);
+    if (!isWhitespaceCode(c)) {
+      if (c > 127 && /\s/.test(text[i])) {
+        continue;
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Zero-allocation check for whether the trimmed slice `text[start..end)`
+ * consists solely of bracket characters `()[]{}`.
+ */
+export function isBracketRange(text: string, start: number, end: number): boolean {
+  let s = start;
+  let e = end < text.length ? end : text.length;
+  while (s < e && isWhitespaceCode(text.charCodeAt(s))) {
+    s++;
+  }
+  while (e > s && isWhitespaceCode(text.charCodeAt(e - 1))) {
+    e--;
+  }
+  if (s >= e) {
+    return false;
+  }
+  for (let i = s; i < e; i++) {
+    const c = text.charCodeAt(i);
+    if (c !== 40 && c !== 41 && c !== 91 && c !== 93 && c !== 123 && c !== 125) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Returns true when a trimmed token segment consists solely of bracket characters
  * so bracket-pair colorization depth colors are preserved via `currentColor`.
  */
 export function isBracketText(text: string): boolean {
-  const trimmed = text.trim();
-  return trimmed.length > 0 && BRACKET_ONLY_RE.test(trimmed);
+  return isBracketRange(text, 0, text.length);
 }
 
 /**

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BladeRunnerScopeMatcher, type ThemeDefinition } from '../src/scopeMatcher.ts';
+import { BladeRunnerScopeMatcher, SEMANTIC_CRISP, SEMANTIC_NO_MATCH, type ThemeDefinition } from '../src/scopeMatcher.ts';
+import { lookupGlowBucketIndex } from '../src/palette.ts';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const themeDef = JSON.parse(
@@ -97,4 +98,37 @@ test('italic attributes and decorators resolve distinctly from upright yellow bu
     matcher.resolveSemanticToken('decorator', []),
     { color: '#FEF998', italic: true },
   );
+});
+
+test('compiled semantic lookup matches resolveSemanticToken across modifiers and languages', () => {
+  const legend = {
+    tokenTypes: ['function', 'variable', 'property', 'decorator', 'namespace', 'unknownType'],
+    tokenModifiers: ['declaration', 'readonly', 'defaultLibrary'],
+  };
+  for (const lang of ['typescript', 'rust', 'go']) {
+    const lookup = matcher.compileSemanticLookup(legend, lang);
+    for (let ti = 0; ti < legend.tokenTypes.length; ti++) {
+      for (let mask = 0; mask < 8; mask++) {
+        const mods: string[] = [];
+        for (let b = 0; b < legend.tokenModifiers.length; b++) {
+          if ((mask & (1 << b)) !== 0) {
+            mods.push(legend.tokenModifiers[b]);
+          }
+        }
+        const expected = matcher.resolveSemanticToken(legend.tokenTypes[ti], mods, lang);
+        const expectedBucket = expected ? lookupGlowBucketIndex(expected.color, expected.italic) : SEMANTIC_NO_MATCH;
+        assert.equal(
+          lookup(ti, mask),
+          expectedBucket,
+          `mismatch for ${lang} ${legend.tokenTypes[ti]} [${mods.join(',')}]`,
+        );
+      }
+    }
+    assert.equal(lookup(-1, 0), SEMANTIC_NO_MATCH);
+    assert.equal(lookup(999, 0), SEMANTIC_NO_MATCH);
+  }
+  const tsLookup = matcher.compileSemanticLookup(legend, 'typescript');
+  // variable.readonly is crisp (-1), variable.readonly.defaultLibrary glows yellow
+  assert.equal(tsLookup(1, 1 << 1), SEMANTIC_CRISP);
+  assert.equal(tsLookup(1, (1 << 1) | (1 << 2)), lookupGlowBucketIndex('#FEF998', false));
 });
