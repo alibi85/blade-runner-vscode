@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.5
+
+- Calibrated multi-tier selective neon glow down one step across all 5 tiers for sharper readability in dense code and JSON files.
+- Replaced amber search match highlights with Ultraviolet (`#7C4DFF4D`) for matches and Electric Magenta (`#FF209088`) for the active match.
+
 ## 1.0.4
 
 - Cut VSIX package size by 70% (~310 KB → ~93 KB) across both Visual Studio Marketplace and Open VSX by removing the bundled `onig.wasm`, optimizing `icon.png` while preserving Display P3, and tightening VSIX compression.
