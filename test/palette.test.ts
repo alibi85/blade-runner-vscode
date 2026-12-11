@@ -67,15 +67,17 @@ test('buildTextShadow emits deep em-scaled moat stops ahead of Display P3 halos 
   const widest = buildTextShadow('#72E7CC', 1.0, 1.0);
   assert.ok(widest);
   const stops = widest.split(/, (?=0 0 )/);
-  // WIDEST at 1.0x: 4 full-opacity moat stops + 2 Display P3 outer stops = 6 stops
-  assert.equal(stops.length, 6);
-  assert.equal(stops[0], '0 0 0.14em rgba(20, 26, 40, 1)');
-  assert.equal(stops[4], '0 0 0.85em color(display-p3 0.39608 1 0.73725 / 0.78)');
+  // WIDEST at 1.0x: 2 moat + 2 mid outer + 1 soft far outer = 5 stops
+  assert.equal(stops.length, 5);
+  assert.equal(stops[0], '0 0 0.145em rgba(20, 26, 40, 1)');
+  assert.equal(stops[2], '0 0 0.54em color(display-p3 0.39608 1 0.73725 / 0.88)');
+  assert.equal(stops[4], '0 0 1.1em color(display-p3 0.39608 1 0.73725 / 0.85)');
 
   const strong = buildTextShadow('#FF83A8', 1.0, 1.0);
   assert.ok(strong);
-  assert.match(strong, /^0 0 0\.15em rgba\(20, 26, 40, 1\)/);
-  assert.match(strong, /color\(display-p3 1 0\.38431 0\.48235 \/ 0\.66\)/);
+  assert.match(strong, /^0 0 0\.145em rgba\(20, 26, 40, 1\)/);
+  assert.match(strong, /0 0 0\.58em color\(display-p3 1 0\.38431 0\.48235 \/ 0\.6\)/);
+  assert.match(strong, /0 0 1\.05em color\(display-p3 1 0\.38431 0\.48235 \/ 0\.9\)/);
 
   const tight = buildTextShadow('#72E7CC', 0.9, 0.6);
   assert.ok(tight);
@@ -84,8 +86,8 @@ test('buildTextShadow emits deep em-scaled moat stops ahead of Display P3 halos 
   const yellowStrong = buildTextShadow('#FEF998', 1.0, 1.0, false);
   const yellowSubtle = buildTextShadow('#FEF998', 1.0, 1.0, true);
   assert.ok(yellowStrong && yellowSubtle && yellowStrong !== yellowSubtle);
-  assert.match(yellowStrong, /color\(display-p3 .* \/ 0\.66\)/);
-  assert.match(yellowSubtle, /color\(display-p3 .* \/ 0\.72\)/);
+  assert.match(yellowStrong, /0 0 0\.58em color\(display-p3 .* \/ 0\.6\)/);
+  assert.match(yellowSubtle, /0 0 0\.54em color\(display-p3 .* \/ 0\.8\)/);
 
   assert.equal(buildTextShadow('#72E7CC', 0, 1.0), null);
 });
@@ -102,7 +104,7 @@ test('buildBracketGlowDecorationCss preserves currentColor and gates on built-in
   const css = buildBracketGlowDecorationCss(1.0, 1.0);
   assert.ok(css);
   assert.ok(css.includes(`if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: oklch(from currentColor l calc(c * 1.18) h); else: currentColor)`));
-  assert.ok(css.includes(`text-shadow: if(${BLADE_RUNNER_THEME_CSS_GATE}: 0 0 0.12em rgba(20, 26, 40, 1), 0 0 0.12em rgba(20, 26, 40, 1), 0 0 0.44em oklch(from currentColor l calc(c * 1.25) h / 0.36); else: none)`));
+  assert.ok(css.includes(`text-shadow: if(${BLADE_RUNNER_THEME_CSS_GATE}: 0 0 0.075em rgba(20, 26, 40, 1), 0 0 0.075em rgba(20, 26, 40, 1), 0 0 0.38em oklch(from currentColor l calc(c * 1.25) h / 0.7), 0 0 0.58em oklch(from currentColor l calc(c * 1.25) h / 0.15); else: none)`));
   assert.equal(css.includes('bladeRunner-glow'), false);
 
   assert.equal(buildBracketGlowDecorationCss(0, 1.0), null);
