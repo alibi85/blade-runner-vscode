@@ -6,12 +6,53 @@ on:
       - "v*"
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  publish:
+  publish-openvsx:
+    name: Publish to Open VSX Registry
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag v$TAG_VERSION does not match package.json version=$PKG_VERSION"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Package and publish to Open VSX Registry (Trusted Publishing)
+        run: |
+          VER="$(node -p "require('./package.json').version")"
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            p.displayName = "Blade Runner";
+            fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+          '
+          node scripts/pack-vsix.mjs -o "blade-runner-glow-${VER}-openvsx.vsix"
+          git checkout -- package.json
+          npx --yes ovsx publish --trusted-publishing "blade-runner-glow-${VER}-openvsx.vsix"
+
+  publish-vsce:
+    name: Publish to Visual Studio Marketplace
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -51,28 +92,17 @@ jobs:
           '
           node scripts/pack-vsix.mjs -o "blade-runner-glow-${VER}.vsix"
           git checkout -- README.md
+          if [ -z "$VSCE_PAT" ]; then
+            echo "VSCE_PAT secret is not set; skipping Visual Studio Marketplace publish."
+            exit 0
+          fi
           npx vsce publish --packagePath "blade-runner-glow-${VER}.vsix" --pat "$VSCE_PAT"
-
-      - name: Package and publish to Open VSX Registry (Grok Build & Devin)
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: |
-          VER="$(node -p "require('./package.json').version")"
-          node -e '
-            const fs = require("fs");
-            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            p.displayName = "Blade Runner";
-            fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
-          '
-          node scripts/pack-vsix.mjs -o "blade-runner-glow-${VER}-openvsx.vsix"
-          git checkout -- package.json
-          npx --yes ovsx publish "blade-runner-glow-${VER}-openvsx.vsix" --pat "$OVSX_PAT"
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" blade-runner-glow-*.vsix \
-            --title "Blade Runner $GITHUB_REF_NAME" \
-            --generate-notes
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" blade-runner-glow-*.vsix               --title "Blade Runner $GITHUB_REF_NAME"               --generate-notes
+          fi
