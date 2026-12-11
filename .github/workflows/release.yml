@@ -46,13 +46,14 @@ jobs:
           '
           node scripts/pack-vsix.mjs -o "blade-runner-glow-${VER}-openvsx.vsix"
           git checkout -- package.json
-          npx --yes ovsx publish --trusted-publishing "blade-runner-glow-${VER}-openvsx.vsix"
+          npx --yes ovsx publish --trusted-publishing --skip-duplicate "blade-runner-glow-${VER}-openvsx.vsix"
 
   publish-vsce:
     name: Publish to Visual Studio Marketplace
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -75,9 +76,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      - name: Package and publish to Visual Studio Marketplace (VS Code)
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      - name: Package and publish to Visual Studio Marketplace (Trusted Publishing)
         run: |
           VER="$(node -p "require('./package.json').version")"
           node -e '
@@ -92,11 +91,7 @@ jobs:
           '
           node scripts/pack-vsix.mjs -o "blade-runner-glow-${VER}.vsix"
           git checkout -- README.md
-          if [ -z "$VSCE_PAT" ]; then
-            echo "VSCE_PAT secret is not set; skipping Visual Studio Marketplace publish."
-            exit 0
-          fi
-          npx vsce publish --packagePath "blade-runner-glow-${VER}.vsix" --pat "$VSCE_PAT"
+          npx --yes @vscode/vsce@latest publish --oidc --skip-duplicate --packagePath "blade-runner-glow-${VER}.vsix"
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -104,5 +99,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" blade-runner-glow-*.vsix               --title "Blade Runner $GITHUB_REF_NAME"               --generate-notes
+            gh release create "$GITHUB_REF_NAME" blade-runner-glow-*.vsix \
+              --title "Blade Runner $GITHUB_REF_NAME" \
+              --generate-notes
           fi
