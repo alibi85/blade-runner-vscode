@@ -103,12 +103,12 @@ test('italic attributes and decorators resolve distinctly from upright yellow bu
 test('compiled semantic lookup matches resolveSemanticToken across modifiers and languages', () => {
   const legend = {
     tokenTypes: ['function', 'variable', 'property', 'decorator', 'namespace', 'unknownType'],
-    tokenModifiers: ['declaration', 'readonly', 'defaultLibrary'],
+    tokenModifiers: ['declaration', 'readonly', 'defaultLibrary', 'deprecated'],
   };
   for (const lang of ['typescript', 'rust', 'go']) {
     const lookup = matcher.compileSemanticLookup(legend, lang);
     for (let ti = 0; ti < legend.tokenTypes.length; ti++) {
-      for (let mask = 0; mask < 8; mask++) {
+      for (let mask = 0; mask < 16; mask++) {
         const mods: string[] = [];
         for (let b = 0; b < legend.tokenModifiers.length; b++) {
           if ((mask & (1 << b)) !== 0) {
@@ -131,4 +131,13 @@ test('compiled semantic lookup matches resolveSemanticToken across modifiers and
   // variable.readonly is crisp (-1), variable.readonly.defaultLibrary glows yellow
   assert.equal(tsLookup(1, 1 << 1), SEMANTIC_CRISP);
   assert.equal(tsLookup(1, (1 << 1) | (1 << 2)), lookupGlowBucketIndex('#FEF998', false));
+  // Any deprecated symbol (including deprecated stdlib functions or unknown types) goes muted crisp (-1)
+  assert.equal(matcher.resolveSemanticColor('function', ['deprecated']), '#606870');
+  assert.equal(matcher.resolveSemanticGlowColor('function', ['deprecated']), null);
+  assert.equal(matcher.resolveSemanticColor('function', ['defaultLibrary', 'deprecated']), '#606870');
+  assert.equal(matcher.resolveSemanticGlowColor('function', ['defaultLibrary', 'deprecated']), null);
+  assert.equal(matcher.resolveSemanticColor('unknownType', ['deprecated']), '#606870');
+  assert.equal(tsLookup(0, 1 << 3), SEMANTIC_CRISP);
+  assert.equal(tsLookup(0, (1 << 2) | (1 << 3)), SEMANTIC_CRISP);
+  assert.equal(tsLookup(5, 1 << 3), SEMANTIC_CRISP);
 });

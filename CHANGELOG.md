@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6
+
+- Restored crisp single-radius glow stops with 4× sharpening moats (eliminating the dual-radius fog introduced in `1.0.5`) and added permanent halo-energy and APCA readability invariant tests.
+- Switched Find match highlights back to native editor defaults for predictable readability.
+- Updated editor and terminal cursors to off-white (`#E8EEF5`) and the active gutter line number to string cream (`#FCEEA8`).
+- Added muted neutral dimming (`#606870`) with glow suppression for unused and deprecated code diagnostics.
+
 ## 1.0.5
 
 - Calibrated multi-tier selective neon glow down one step across all 5 tiers for sharper readability in dense code and JSON files.

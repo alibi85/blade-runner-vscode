@@ -39,6 +39,11 @@ test('bundled dist/extension.js activates only on Blade Runner, clears before di
       return {
         ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
         DecorationRangeBehavior: { ClosedClosed: 1 },
+        DiagnosticTag: { Unnecessary: 1, Deprecated: 2 },
+        languages: {
+          getDiagnostics: () => [],
+          onDidChangeDiagnostics: () => ({ dispose() {} }),
+        },
         Range: class Range {
           startLine: number;
           startChar: number;
@@ -131,9 +136,9 @@ test('bundled dist/extension.js activates only on Blade Runner, clears before di
     });
 
     assert.deepEqual([...registeredCommands.keys()], ['bladeRunner.toggleGlow']);
-    assert.equal(createdDecorations.length, 17);
+    assert.equal(createdDecorations.length, 18);
     assert.equal(disposedDecorations.length, 0);
-    for (const d of createdDecorations) {
+    for (const d of createdDecorations.slice(0, 17)) {
       assert.equal('fontWeight' in d, false);
       assert.equal('fontStyle' in d, false);
       assert.match(
@@ -141,29 +146,33 @@ test('bundled dist/extension.js activates only on Blade Runner, clears before di
         /^none; -webkit-text-fill-color: if\(media\(color-gamut: p3\) and style\(--vscode-editor-background: #141a28\).*text-shadow: if\(style\(--vscode-editor-background: #141a28\)/,
       );
     }
+    assert.equal(createdDecorations[17].color, '#606870');
+    assert.equal(createdDecorations[17].textDecoration, 'none; text-decoration-color: #606870 !important');
+    assert.equal('fontWeight' in createdDecorations[17], false);
+    assert.equal('fontStyle' in createdDecorations[17], false);
 
     // Switching to another dark theme must NOT stay active, and visible editors must be cleared
     // BEFORE decorations are disposed — even via activeColorTheme alone when autoDetectColorScheme is false.
     events.length = 0;
     currentTheme = 'Default Dark Modern';
     activeColorThemeListener?.();
-    assert.equal(disposedDecorations.length, 17);
-    assert.equal(events.filter((e) => e === 'clear').length, 17);
-    assert.equal(events.filter((e) => e === 'dispose').length, 17);
+    assert.equal(disposedDecorations.length, 18);
+    assert.equal(events.filter((e) => e === 'clear').length, 18);
+    assert.equal(events.filter((e) => e === 'dispose').length, 18);
     assert.ok(events.lastIndexOf('clear') < events.indexOf('dispose'));
 
-    // Switching back to Blade Runner rebuilds the 19 decorations.
+    // Switching back to Blade Runner rebuilds the 18 decorations.
     currentTheme = 'Blade Runner';
     configListener?.({ affectsConfiguration: (k) => k === 'workbench.colorTheme' });
-    assert.equal(createdDecorations.length, 34);
+    assert.equal(createdDecorations.length, 36);
 
     // Previewing a light theme clears & disposes immediately via ColorThemeKind check.
     activeColorTheme.kind = 1;
     activeColorThemeListener?.();
-    assert.equal(disposedDecorations.length, 34);
+    assert.equal(disposedDecorations.length, 36);
 
     ext.deactivate();
-    assert.equal(disposedDecorations.length, 34);
+    assert.equal(disposedDecorations.length, 36);
   } finally {
     modAny._load = originalLoad;
   }
@@ -189,6 +198,11 @@ test('bundled dist/extension.js is zero-WASM, splits adjacent brackets/operators
   );
 
   let onDocChangeCb: ((e: unknown) => void) | undefined;
+  let onDiagChangeCb: ((e: { uris: Array<{ toString: () => string }> }) => void) | undefined;
+  let currentDiagnostics: Array<{
+    range: { start: { line: number; character: number }; end: { line: number; character: number } };
+    tags?: number[];
+  }> = [];
   const modAny = Module as unknown as {
     _load: (request: string, parent: unknown, isMain: boolean) => unknown;
   };
@@ -207,6 +221,14 @@ test('bundled dist/extension.js is zero-WASM, splits adjacent brackets/operators
       return {
         ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
         DecorationRangeBehavior: { ClosedClosed: 1 },
+        DiagnosticTag: { Unnecessary: 1, Deprecated: 2 },
+        languages: {
+          getDiagnostics: () => currentDiagnostics,
+          onDidChangeDiagnostics: (cb: (e: { uris: Array<{ toString: () => string }> }) => void) => {
+            onDiagChangeCb = cb;
+            return { dispose() {} };
+          },
+        },
         Range: class Range {
           startLine: number;
           startChar: number;
@@ -240,8 +262,8 @@ test('bundled dist/extension.js is zero-WASM, splits adjacent brackets/operators
           onDidChangeVisibleTextEditors: () => ({ dispose() {} }),
           onDidChangeTextEditorVisibleRanges: () => ({ dispose() {} }),
           onDidChangeActiveColorTheme: () => ({ dispose() {} }),
-          createTextEditorDecorationType: (opts: { textDecoration: string }) => ({
-            css: opts.textDecoration,
+          createTextEditorDecorationType: (opts: { textDecoration?: string; color?: string }) => ({
+            css: opts.color ? `color:${opts.color}` : (opts.textDecoration ?? ''),
             dispose() {},
           }),
           setStatusBarMessage: () => ({ dispose() {} }),
@@ -343,6 +365,55 @@ test('bundled dist/extension.js is zero-WASM, splits adjacent brackets/operators
     assert.equal(allSpans.some((s) => s.line === 0 && s.text === '()' && s.isBracket), true);
     assert.equal(allSpans.some((s) => s.line === 0 && s.text === ':' && !s.isBracket), true);
     assert.equal(allSpans.some((s) => s.line === 0 && s.text === 'return'), true);
+    assert.equal(applied.has('color:#606870'), false, 'no dead-code decoration call when no dead/deprecated diagnostics');
+
+    // 3b. Both DiagnosticTag.Unnecessary (`bar()` on line 1) and DiagnosticTag.Deprecated (`return` on line 0)
+    //     strip glow and turn full desaturated #606870 dead slate
+    currentDiagnostics = [
+      {
+        range: { start: { line: 1, character: 0 }, end: { line: 1, character: 5 } },
+        tags: [1], // Unnecessary
+      },
+      {
+        range: { start: { line: 0, character: 7 }, end: { line: 0, character: 13 } },
+        tags: [2], // Deprecated
+      },
+    ];
+    onDiagChangeCb?.({ uris: [doc.uri] });
+    await controller.updateEditor(editor);
+
+    const spansWithDiags: Array<{ line: number; text: string }> = [];
+    for (const [css, ranges] of applied.entries()) {
+      if (css.startsWith('color:')) {
+        continue;
+      }
+      for (const r of ranges) {
+        spansWithDiags.push({ line: r.startLine, text: lines[r.startLine].slice(r.startChar, r.endChar) });
+      }
+    }
+    assert.equal(spansWithDiags.some((s) => s.line === 1 && s.text === 'bar'), false, 'Unnecessary diagnostic must strip glow from dead function');
+    assert.equal(spansWithDiags.some((s) => s.line === 0 && s.text === 'return'), false, 'Deprecated diagnostic must strip glow');
+    assert.equal(spansWithDiags.some((s) => s.line === 0 && s.text === '()'), true, 'unaffected tokens on same line keep glowing');
+    assert.equal((applied.get('color:#606870') ?? []).length, 2, 'Both Unnecessary and Deprecated diagnostics must apply #606870 dead slate');
+
+    // 3c. Toggling glow off clears neon glow buckets while keeping #606870 dead-code slate active
+    (controller as unknown as { setGlowEnabled: (v: boolean) => void }).setGlowEnabled(false);
+    await controller.updateEditor(editor);
+    let glowSpansWhenOff = 0;
+    for (const [css, ranges] of applied.entries()) {
+      if (!css.startsWith('color:')) {
+        glowSpansWhenOff += ranges.length;
+      }
+    }
+    assert.equal(glowSpansWhenOff, 0, 'glow buckets must clear when glow is toggled off');
+    assert.equal((applied.get('color:#606870') ?? []).length, 2, 'dead-code #606870 slate must remain active when glow is toggled off');
+    (controller as unknown as { setGlowEnabled: (v: boolean) => void }).setGlowEnabled(true);
+    await controller.updateEditor(editor);
+
+    // Clear diagnostics and verify glow + dead-code decoration restore cleanly
+    currentDiagnostics = [];
+    await controller.updateEditor(editor);
+    assert.equal((applied.get('color:#606870') ?? []).length, 0, 'clearing diagnostics clears #606870 dead-code decoration');
 
     // 4. Opening a multi-line comment on line 0 propagates downward and suppresses glow on line 1!
     lines[0] = '/* open comment';

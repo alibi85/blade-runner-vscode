@@ -7,8 +7,6 @@ export interface GlowSpec {
   readonly moatAlpha: number;
   readonly outerRadiusEm: number;
   readonly outerGain: number;
-  readonly farRadiusEm: number;
-  readonly farGain: number;
 }
 
 export interface GlowColorEntry {
@@ -20,7 +18,7 @@ export interface GlowColorEntry {
 
 export const BLADE_RUNNER_BG = '#141A28';
 export const BLADE_RUNNER_THEME_CSS_GATE =
-  'style(--vscode-editor-background: #141a28) and style(--vscode-focusBorder: #20c8b0) and style(--vscode-editorCursor-foreground: #ff2870)';
+  'style(--vscode-editor-background: #141a28) and style(--vscode-focusBorder: #20c8b0) and style(--vscode-editorCursor-foreground: #e8eef5)';
 export const BRACKET_GLOW_KEY = 'BRACKET';
 
 /**
@@ -45,53 +43,43 @@ export const BRACKET_GLOW_KEY = 'BRACKET';
 export const GLOW_TIERS: Record<GlowTier, GlowSpec> = {
   WIDEST: {
     tier: 'WIDEST',
-    moatCount: 2,
-    moatRadiusEm: 0.145,
+    moatCount: 4,
+    moatRadiusEm: 0.14,
     moatAlpha: 1.0,
-    outerRadiusEm: 0.54,
-    outerGain: 1.76,
-    farRadiusEm: 1.1,
-    farGain: 0.85,
+    outerRadiusEm: 0.85,
+    outerGain: 1.56,
   },
   STRONG: {
     tier: 'STRONG',
-    moatCount: 2,
-    moatRadiusEm: 0.145,
+    moatCount: 4,
+    moatRadiusEm: 0.15,
     moatAlpha: 1.0,
-    outerRadiusEm: 0.58,
-    outerGain: 1.2,
-    farRadiusEm: 1.05,
-    farGain: 0.9,
+    outerRadiusEm: 0.84,
+    outerGain: 1.32,
   },
   BALANCED: {
     tier: 'BALANCED',
-    moatCount: 2,
-    moatRadiusEm: 0.14,
+    moatCount: 4,
+    moatRadiusEm: 0.145,
     moatAlpha: 1.0,
-    outerRadiusEm: 0.46,
-    outerGain: 0.85,
-    farRadiusEm: 0.95,
-    farGain: 0.75,
+    outerRadiusEm: 0.76,
+    outerGain: 0.92,
   },
   SUBTLE: {
     tier: 'SUBTLE',
-    moatCount: 2,
-    moatRadiusEm: 0.125,
+    moatCount: 4,
+    moatRadiusEm: 0.145,
     moatAlpha: 1.0,
-    outerRadiusEm: 0.54,
-    outerGain: 0.8,
-    farRadiusEm: 0.85,
-    farGain: 0.4,
+    outerRadiusEm: 0.68,
+    outerGain: 0.72,
   },
   SHIMMER: {
     tier: 'SHIMMER',
     moatCount: 2,
-    moatRadiusEm: 0.075,
+    moatRadiusEm: 0.12,
     moatAlpha: 1.0,
-    outerRadiusEm: 0.38,
-    outerGain: 0.7,
-    farRadiusEm: 0.58,
-    farGain: 0.15,
+    outerRadiusEm: 0.44,
+    outerGain: 0.36,
   },
 };
 
@@ -249,15 +237,10 @@ export function buildTextShadow(
   // Compensate outer gain when spread shrinks/grows so tightening spread reduces
   // halo radius cleanly instead of concentrating Gaussian energy into dense fog.
   const outerRadiusEm = spec.outerRadiusEm * effSpread;
-  const farRadiusEm = spec.farRadiusEm * effSpread;
   const spreadGainComp = Math.pow(effSpread, 0.85);
   const totalOuterGain = spec.outerGain * effIntensity * spreadGainComp;
-  const outerCount = Math.max(1, Math.min(4, Math.ceil(totalOuterGain)));
+  const outerCount = Math.max(1, Math.min(6, Math.ceil(totalOuterGain)));
   const outerPassAlpha = clamp(totalOuterGain / outerCount, 0.0, 1.0);
-
-  const totalFarGain = spec.farGain * effIntensity * spreadGainComp;
-  const farCount = totalFarGain > 0.001 ? Math.max(1, Math.min(2, Math.ceil(totalFarGain))) : 0;
-  const farPassAlpha = farCount > 0 ? clamp(totalFarGain / farCount, 0.0, 1.0) : 0;
 
   const stops: string[] = [];
   const [mr, mg, mb] = hexToRgb(BLADE_RUNNER_BG);
@@ -270,12 +253,6 @@ export function buildTextShadow(
   const outerStop = `0 0 ${fmt(outerRadiusEm)}em color(display-p3 ${p3Shadow} / ${fmt(outerPassAlpha, 2)})`;
   for (let i = 0; i < outerCount; i++) {
     stops.push(outerStop);
-  }
-  if (farCount > 0) {
-    const farStop = `0 0 ${fmt(farRadiusEm)}em color(display-p3 ${p3Shadow} / ${fmt(farPassAlpha, 2)})`;
-    for (let i = 0; i < farCount; i++) {
-      stops.push(farStop);
-    }
   }
 
   return stops.join(', ');
@@ -388,14 +365,10 @@ export function buildBracketGlowDecorationCss(
   const moatRadiusEm = spec.moatRadiusEm * (0.85 + 0.15 * effSpread);
   const moatAlpha = clamp(spec.moatAlpha * Math.min(1.0, effIntensity), 0.0, 1.0);
   const outerRadiusEm = spec.outerRadiusEm * effSpread;
-  const farRadiusEm = spec.farRadiusEm * effSpread;
   const spreadGainComp = Math.pow(effSpread, 0.85);
   const totalOuterGain = spec.outerGain * effIntensity * spreadGainComp;
-  const outerCount = Math.max(1, Math.min(4, Math.ceil(totalOuterGain)));
+  const outerCount = Math.max(1, Math.min(6, Math.ceil(totalOuterGain)));
   const outerPassAlpha = clamp(totalOuterGain / outerCount, 0.0, 1.0);
-  const totalFarGain = spec.farGain * effIntensity * spreadGainComp;
-  const farCount = totalFarGain > 0.001 ? Math.max(1, Math.min(2, Math.ceil(totalFarGain))) : 0;
-  const farPassAlpha = farCount > 0 ? clamp(totalFarGain / farCount, 0.0, 1.0) : 0;
 
   const stops: string[] = [];
   const [mr, mg, mb] = hexToRgb(BLADE_RUNNER_BG);
@@ -406,12 +379,6 @@ export function buildBracketGlowDecorationCss(
   const outerStop = `0 0 ${fmt(outerRadiusEm)}em oklch(from currentColor l calc(c * 1.25) h / ${fmt(outerPassAlpha, 2)})`;
   for (let i = 0; i < outerCount; i++) {
     stops.push(outerStop);
-  }
-  if (farCount > 0) {
-    const farStop = `0 0 ${fmt(farRadiusEm)}em oklch(from currentColor l calc(c * 1.25) h / ${fmt(farPassAlpha, 2)})`;
-    for (let i = 0; i < farCount; i++) {
-      stops.push(farStop);
-    }
   }
   const joined = stops.join(', ');
   const p3Fill = `if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: oklch(from currentColor l calc(c * 1.18) h); else: currentColor)`;

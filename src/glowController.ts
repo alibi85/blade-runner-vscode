@@ -36,6 +36,161 @@ const GLOW_SPREAD = 1.0;
 const CHECKPOINT_TOKEN_STRIDE = 64;
 const CHECKPOINT_DATA_STRIDE = CHECKPOINT_TOKEN_STRIDE * 5;
 const EMPTY_RANGES: readonly vscode.Range[] = [];
+const DEAD_CODE_ACTIVE_BIT = 1 << GLOW_BUCKET_COUNT;
+const DEAD_CODE_FG_HEX = '#606870';
+
+interface DiagnosticSuppression {
+  /** Per-line sorted, merged `[startCol, endCol, ...]` pairs where glow must be suppressed. */
+  readonly deadByLine: Array<number[] | undefined> | null;
+  /** Merged per-line viewport ranges tagged Unnecessary or Deprecated for dead-slate foreground. */
+  readonly deadRanges: vscode.Range[];
+}
+
+function mergeSortedIntervals(spans: number[]): number[] {
+  if (spans.length <= 2) {
+    return spans;
+  }
+  const pairCount = spans.length >> 1;
+  const pairs: Array<[number, number]> = new Array(pairCount);
+  for (let i = 0; i < pairCount; i++) {
+    pairs[i] = [spans[i * 2], spans[i * 2 + 1]];
+  }
+  pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: number[] = [pairs[0][0], pairs[0][1]];
+  for (let i = 1; i < pairCount; i++) {
+    const s = pairs[i][0];
+    const e = pairs[i][1];
+    const lastEnd = out[out.length - 1];
+    if (s <= lastEnd) {
+      if (e > lastEnd) {
+        out[out.length - 1] = e;
+      }
+    } else {
+      out.push(s, e);
+    }
+  }
+  return out;
+}
+
+function extractSuppressedDiagnosticSpans(
+  document: vscode.TextDocument,
+  minLine: number,
+  maxLine: number,
+): DiagnosticSuppression {
+  const diagnostics = vscode.languages.getDiagnostics(document.uri);
+  const deadRanges: vscode.Range[] = [];
+  if (diagnostics.length === 0) {
+    return { deadByLine: null, deadRanges };
+  }
+
+  const editorCfg = vscode.workspace.getConfiguration('editor');
+  const showUnused = editorCfg.get<boolean>('showUnused', true);
+  const showDeprecated = editorCfg.get<boolean>('showDeprecated', true);
+  if (!showUnused && !showDeprecated) {
+    return { deadByLine: null, deadRanges };
+  }
+
+  let deadByLine: Array<number[] | undefined> | null = null;
+  const spanCount = maxLine - minLine + 1;
+
+  for (let i = 0; i < diagnostics.length; i++) {
+    const diag = diagnostics[i];
+    const tags = diag.tags;
+    if (!tags || tags.length === 0) {
+      continue;
+    }
+    const isUnnecessary = showUnused && tags.includes(vscode.DiagnosticTag.Unnecessary);
+    const isDeprecated = showDeprecated && tags.includes(vscode.DiagnosticTag.Deprecated);
+    if (!isUnnecessary && !isDeprecated) {
+      continue;
+    }
+
+    const r = diag.range;
+    if (r.end.line < minLine || r.start.line > maxLine) {
+      continue;
+    }
+    const sLine = Math.max(minLine, r.start.line);
+    const eLine = Math.min(maxLine, r.end.line);
+
+    if (!deadByLine) {
+      deadByLine = new Array<number[] | undefined>(spanCount);
+    }
+    for (let line = sLine; line <= eLine; line++) {
+      const sc = line === r.start.line ? r.start.character : 0;
+      const ec = line === r.end.line ? r.end.character : document.lineAt(line).text.length;
+      if (ec <= sc) {
+        continue;
+      }
+      const rel = line - minLine;
+      let list = deadByLine[rel];
+      if (!list) {
+        deadByLine[rel] = [sc, ec];
+      } else {
+        list.push(sc, ec);
+      }
+    }
+  }
+
+  if (deadByLine) {
+    for (let i = 0; i < deadByLine.length; i++) {
+      let list = deadByLine[i];
+      if (!list) {
+        continue;
+      }
+      if (list.length > 2) {
+        list = mergeSortedIntervals(list);
+        deadByLine[i] = list;
+      }
+      const line = minLine + i;
+      for (let j = 0; j < list.length; j += 2) {
+        deadRanges.push(new vscode.Range(line, list[j], line, list[j + 1]));
+      }
+    }
+  }
+
+  return { deadByLine, deadRanges };
+}
+
+function emitGlowSpan(
+  buckets: vscode.Range[][],
+  bucket: number,
+  line: number,
+  start: number,
+  end: number,
+  deadSpans: readonly number[] | undefined,
+  lineText: string | null,
+): void {
+  if (end <= start) {
+    return;
+  }
+  if (!deadSpans) {
+    buckets[bucket].push(new vscode.Range(line, start, line, end));
+    return;
+  }
+  let cur = start;
+  for (let d = 0; d < deadSpans.length; d += 2) {
+    const ds = deadSpans[d];
+    const de = deadSpans[d + 1];
+    if (de <= cur) {
+      continue;
+    }
+    if (ds >= end) {
+      break;
+    }
+    if (ds > cur && (lineText === null || !isBlankRange(lineText, cur, ds))) {
+      buckets[bucket].push(new vscode.Range(line, cur, line, ds));
+    }
+    if (de > cur) {
+      cur = de;
+      if (cur >= end) {
+        return;
+      }
+    }
+  }
+  if (cur < end && (lineText === null || !isBlankRange(lineText, cur, end))) {
+    buckets[bucket].push(new vscode.Range(line, cur, line, end));
+  }
+}
 
 function buildSemanticCheckpoints(data: Uint32Array): Int32Array | null {
   if (data.length < CHECKPOINT_DATA_STRIDE) {
@@ -138,6 +293,7 @@ export class BladeRunnerGlowController implements vscode.Disposable {
   private readonly decorationList: Array<vscode.TextEditorDecorationType | null> = new Array(
     GLOW_BUCKET_COUNT,
   ).fill(null);
+  private deadCodeDecoration: vscode.TextEditorDecorationType | null = null;
   private hasDecorations = false;
   private readonly pendingTimers = new Map<vscode.TextEditor, ReturnType<typeof setTimeout>>();
   private readonly semanticCache = new Map<string, CachedSemanticDoc>();
@@ -216,13 +372,26 @@ export class BladeRunnerGlowController implements vscode.Disposable {
           event.affectsConfiguration('workbench.preferredDarkColorTheme') ||
           event.affectsConfiguration('workbench.preferredLightColorTheme') ||
           event.affectsConfiguration('workbench.preferredHighContrastColorTheme') ||
-          event.affectsConfiguration('workbench.preferredHighContrastLightColorTheme')
+          event.affectsConfiguration('workbench.preferredHighContrastLightColorTheme') ||
+          event.affectsConfiguration('editor.showUnused') ||
+          event.affectsConfiguration('editor.showDeprecated')
         ) {
           this.refreshAll();
         }
       }),
       vscode.window.onDidChangeActiveColorTheme(() => {
         this.refreshAll();
+      }),
+      vscode.languages.onDidChangeDiagnostics((event) => {
+        if (!this.themeActive || event.uris.length === 0) {
+          return;
+        }
+        const changedUris = new Set(event.uris.map((u) => u.toString()));
+        for (const editor of vscode.window.visibleTextEditors) {
+          if (changedUris.has(editor.document.uri.toString())) {
+            this.scheduleUpdate(editor, DEBOUNCE_MS);
+          }
+        }
       }),
     );
 
@@ -250,7 +419,7 @@ export class BladeRunnerGlowController implements vscode.Disposable {
   }
 
   private computeThemeActive(): boolean {
-    if (!this.glowEnabled || vscode.window.activeColorTheme.kind !== vscode.ColorThemeKind.Dark) {
+    if (vscode.window.activeColorTheme.kind !== vscode.ColorThemeKind.Dark) {
       return false;
     }
     return this.getConfiguredThemeName().trim().toLowerCase() === THEME_SETTINGS_ID;
@@ -275,6 +444,10 @@ export class BladeRunnerGlowController implements vscode.Disposable {
         dec.dispose();
         this.decorationList[i] = null;
       }
+    }
+    if (this.deadCodeDecoration) {
+      this.deadCodeDecoration.dispose();
+      this.deadCodeDecoration = null;
     }
     this.hasDecorations = false;
     this.editorActiveMask = new WeakMap<vscode.TextEditor, number>();
@@ -311,6 +484,11 @@ export class BladeRunnerGlowController implements vscode.Disposable {
         rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
       });
     }
+    this.deadCodeDecoration = vscode.window.createTextEditorDecorationType({
+      color: DEAD_CODE_FG_HEX,
+      textDecoration: `none; text-decoration-color: ${DEAD_CODE_FG_HEX} !important`,
+      rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
+    });
     this.hasDecorations = true;
   }
 
@@ -351,6 +529,9 @@ export class BladeRunnerGlowController implements vscode.Disposable {
       if (dec) {
         editor.setDecorations(dec, EMPTY_RANGES);
       }
+    }
+    if (this.deadCodeDecoration) {
+      editor.setDecorations(this.deadCodeDecoration, EMPTY_RANGES);
     }
     this.editorActiveMask.delete(editor);
   }
@@ -448,6 +629,33 @@ export class BladeRunnerGlowController implements vscode.Disposable {
       maxLine = Math.max(maxLine, Math.min(document.lineCount - 1, vr.end.line + VIEWPORT_BUFFER_LINES));
     }
 
+    const { deadByLine, deadRanges } = extractSuppressedDiagnosticSpans(
+      document,
+      minLine,
+      maxLine,
+    );
+
+    if (!this.glowEnabled) {
+      const prevMask = this.editorActiveMask.get(editor) ?? 0;
+      let nextMask = 0;
+      for (let i = 0; i < GLOW_BUCKET_COUNT; i++) {
+        const dec = this.decorationList[i];
+        if (dec && (prevMask & (1 << i)) !== 0) {
+          editor.setDecorations(dec, EMPTY_RANGES);
+        }
+      }
+      if (this.deadCodeDecoration) {
+        if (deadRanges.length > 0) {
+          nextMask |= DEAD_CODE_ACTIVE_BIT;
+          editor.setDecorations(this.deadCodeDecoration, deadRanges);
+        } else if ((prevMask & DEAD_CODE_ACTIVE_BIT) !== 0) {
+          editor.setDecorations(this.deadCodeDecoration, EMPTY_RANGES);
+        }
+      }
+      this.editorActiveMask.set(editor, nextMask);
+      return;
+    }
+
     const [tmSpansByLine, semDoc] = await Promise.all([
       this.grammars.tokenizeGlowRange(document, minLine, maxLine),
       this.getSemanticDoc(document),
@@ -457,7 +665,8 @@ export class BladeRunnerGlowController implements vscode.Disposable {
       this.disposed ||
       generationAtStart !== this.generation ||
       document.version !== versionAtStart ||
-      !this.themeActive
+      !this.themeActive ||
+      !this.glowEnabled
     ) {
       return;
     }
@@ -470,15 +679,18 @@ export class BladeRunnerGlowController implements vscode.Disposable {
     const semByLine = semDoc ? extractSemanticViewportSpans(semDoc, minLine, maxLine) : null;
 
     for (let line = minLine; line <= maxLine; line++) {
-      const semSpans = semByLine ? semByLine[line - minLine] : undefined;
+      const rel = line - minLine;
+      const semSpans = semByLine ? semByLine[rel] : undefined;
+      const deadSpans = deadByLine ? deadByLine[rel] : undefined;
       const tmSpans = tmSpansByLine ? tmSpansByLine[line] : null;
 
       if (!semSpans) {
         if (!tmSpans) {
           continue;
         }
+        const lineText = deadSpans ? document.lineAt(line).text : null;
         for (let t = 0; t < tmSpans.length; t += 3) {
-          buckets[tmSpans[t + 2]].push(new vscode.Range(line, tmSpans[t], line, tmSpans[t + 1]));
+          emitGlowSpan(buckets, tmSpans[t + 2], line, tmSpans[t], tmSpans[t + 1], deadSpans, lineText);
         }
         continue;
       }
@@ -495,7 +707,7 @@ export class BladeRunnerGlowController implements vscode.Disposable {
           if (bucket === OPERATOR_BLUE_INDEX && isBracketRange(lineText, start, end)) {
             bucket = BRACKET_GLOW_INDEX;
           }
-          buckets[bucket].push(new vscode.Range(line, start, line, end));
+          emitGlowSpan(buckets, bucket, line, start, end, deadSpans, lineText);
         }
       }
 
@@ -514,7 +726,7 @@ export class BladeRunnerGlowController implements vscode.Disposable {
           si += 3;
         }
         if (si >= semLen || semSpans[si] >= end) {
-          buckets[bucket].push(new vscode.Range(line, start, line, end));
+          emitGlowSpan(buckets, bucket, line, start, end, deadSpans, lineText);
           continue;
         }
 
@@ -529,7 +741,7 @@ export class BladeRunnerGlowController implements vscode.Disposable {
                 ? BRACKET_GLOW_INDEX
                 : OPERATOR_BLUE_INDEX
               : bucket;
-            buckets[targetBucket].push(new vscode.Range(line, cur, line, ss));
+            emitGlowSpan(buckets, targetBucket, line, cur, ss, deadSpans, lineText);
           }
           if (se > cur) {
             cur = se;
@@ -544,7 +756,7 @@ export class BladeRunnerGlowController implements vscode.Disposable {
               ? BRACKET_GLOW_INDEX
               : OPERATOR_BLUE_INDEX
             : bucket;
-          buckets[targetBucket].push(new vscode.Range(line, cur, line, end));
+          emitGlowSpan(buckets, targetBucket, line, cur, end, deadSpans, lineText);
         }
       }
     }
@@ -563,6 +775,14 @@ export class BladeRunnerGlowController implements vscode.Disposable {
         editor.setDecorations(dec, ranges);
       } else if ((prevMask & bit) !== 0) {
         editor.setDecorations(dec, EMPTY_RANGES);
+      }
+    }
+    if (this.deadCodeDecoration) {
+      if (deadRanges.length > 0) {
+        nextMask |= DEAD_CODE_ACTIVE_BIT;
+        editor.setDecorations(this.deadCodeDecoration, deadRanges);
+      } else if ((prevMask & DEAD_CODE_ACTIVE_BIT) !== 0) {
+        editor.setDecorations(this.deadCodeDecoration, EMPTY_RANGES);
       }
     }
     this.editorActiveMask.set(editor, nextMask);
