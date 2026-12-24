@@ -7,7 +7,6 @@ export interface GlowSpec {
   readonly moatAlpha: number;
   readonly outerRadiusEm: number;
   readonly outerGain: number;
-  readonly p3OuterGain: number;
 }
 
 export interface GlowColorEntry {
@@ -25,14 +24,15 @@ export const BRACKET_GLOW_KEY = 'BRACKET';
 /**
  * Calibrated optical Halo parameters for Chromium CSS text-shadow.
  *
- * Fitted in Headless Chrome (Skia text-shadow Gaussian kernel + sRGB SrcOver)
- * against Meslo Glow's v0.2.1 5-tier model (`cloud * (1 - knockoutMoat)` +
- * painted Surface Moat) across base, selection, and diff surfaces:
+ * Fitted on GPU Skia (Metal / ANGLE SwiftShader text-shadow Gaussian kernel +
+ * SrcOver) against Meslo Glow's v0.2.1 per-glyph 5-tier model
+ * (`cloud * (1 - knockoutMoat)` + painted Surface Moat) across base, selection,
+ * and diff surfaces:
  *
  * - CSS paints `text-shadow` front-to-back in stack order, so placing 1–2 tight
- *   `0.095em` `#141A28` stops (`0.80–0.85` alpha) FIRST preserves inner letter
- *   counters on `#141A28` while matching Meslo Glow's narrow Surface Moat over
- *   tinted selection and diff highlights without dark bruising.
+ *   `0.085–0.105em` `#141A28` stops (`0.85–0.90` alpha) FIRST preserves inner
+ *   letter counters on `#141A28` while matching Meslo Glow's narrow Surface Moat
+ *   over tinted selection and diff highlights without dark bruising.
  * - On Display P3 screens, CSS `if()` promotes both Core Color fills and Halo
  *   Colors to `color(display-p3 ...)` gated by `media(color-gamut: p3)` and
  *   VS Code's built-in theme variables (Theme Lock), while standard sRGB
@@ -43,47 +43,42 @@ export const GLOW_TIERS: Record<GlowTier, GlowSpec> = {
   WIDEST: {
     tier: 'WIDEST',
     moatCount: 2,
-    moatRadiusEm: 0.095,
-    moatAlpha: 0.85,
-    outerRadiusEm: 0.78,
-    outerGain: 1.18,
-    p3OuterGain: 1.06,
+    moatRadiusEm: 0.105,
+    moatAlpha: 0.9,
+    outerRadiusEm: 0.72,
+    outerGain: 0.95,
   },
   STRONG: {
     tier: 'STRONG',
     moatCount: 2,
-    moatRadiusEm: 0.095,
-    moatAlpha: 0.85,
-    outerRadiusEm: 0.72,
-    outerGain: 0.82,
-    p3OuterGain: 0.76,
+    moatRadiusEm: 0.105,
+    moatAlpha: 0.9,
+    outerRadiusEm: 0.7,
+    outerGain: 0.62,
   },
   BALANCED: {
     tier: 'BALANCED',
     moatCount: 2,
-    moatRadiusEm: 0.095,
-    moatAlpha: 0.85,
-    outerRadiusEm: 0.66,
-    outerGain: 0.64,
-    p3OuterGain: 0.58,
+    moatRadiusEm: 0.105,
+    moatAlpha: 0.9,
+    outerRadiusEm: 0.62,
+    outerGain: 0.5,
   },
   SUBTLE: {
     tier: 'SUBTLE',
     moatCount: 2,
-    moatRadiusEm: 0.095,
-    moatAlpha: 0.8,
-    outerRadiusEm: 0.58,
-    outerGain: 0.48,
-    p3OuterGain: 0.44,
+    moatRadiusEm: 0.1,
+    moatAlpha: 0.85,
+    outerRadiusEm: 0.52,
+    outerGain: 0.37,
   },
   SHIMMER: {
     tier: 'SHIMMER',
     moatCount: 1,
     moatRadiusEm: 0.085,
-    moatAlpha: 0.8,
-    outerRadiusEm: 0.4,
-    outerGain: 0.38,
-    p3OuterGain: 0.32,
+    moatAlpha: 0.85,
+    outerRadiusEm: 0.38,
+    outerGain: 0.26,
   },
 };
 
@@ -242,8 +237,7 @@ export function buildTextShadow(
   // Halo radius cleanly instead of concentrating Gaussian energy into dense fog.
   const outerRadiusEm = spec.outerRadiusEm * effSpread;
   const spreadGainComp = Math.pow(effSpread, 0.85);
-  const baseOuterGain = gamut === 'p3' ? spec.p3OuterGain : spec.outerGain;
-  const totalOuterGain = baseOuterGain * effIntensity * spreadGainComp;
+  const totalOuterGain = spec.outerGain * effIntensity * spreadGainComp;
   const outerCount = Math.max(1, Math.min(6, Math.ceil(totalOuterGain)));
   const outerPassAlpha = clamp(totalOuterGain / outerCount, 0.0, 1.0);
 
@@ -376,12 +370,9 @@ export function buildBracketGlowDecorationCss(
   const moatAlpha = clamp(spec.moatAlpha * Math.min(1.0, effIntensity), 0.0, 1.0);
   const outerRadiusEm = spec.outerRadiusEm * effSpread;
   const spreadGainComp = Math.pow(effSpread, 0.85);
-  const srgbTotalGain = spec.outerGain * effIntensity * spreadGainComp;
-  const p3TotalGain = spec.p3OuterGain * effIntensity * spreadGainComp;
-  const srgbCount = Math.max(1, Math.min(6, Math.ceil(srgbTotalGain)));
-  const p3Count = Math.max(1, Math.min(6, Math.ceil(p3TotalGain)));
-  const srgbAlpha = clamp(srgbTotalGain / srgbCount, 0.0, 1.0);
-  const p3Alpha = clamp(p3TotalGain / p3Count, 0.0, 1.0);
+  const totalOuterGain = spec.outerGain * effIntensity * spreadGainComp;
+  const outerCount = Math.max(1, Math.min(6, Math.ceil(totalOuterGain)));
+  const outerPassAlpha = clamp(totalOuterGain / outerCount, 0.0, 1.0);
 
   const moatStops: string[] = [];
   const [mr, mg, mb] = hexToRgb(BLADE_RUNNER_BG);
@@ -389,14 +380,12 @@ export function buildBracketGlowDecorationCss(
   for (let i = 0; i < spec.moatCount; i++) {
     moatStops.push(moatStop);
   }
-  const srgbOuter = `0 0 ${fmt(outerRadiusEm)}em rgb(from currentColor r g b / ${fmt(srgbAlpha, 2)})`;
-  const p3Outer = `0 0 ${fmt(outerRadiusEm)}em oklch(from currentColor l calc(c * 1.25) h / ${fmt(p3Alpha, 2)})`;
+  const srgbOuter = `0 0 ${fmt(outerRadiusEm)}em rgb(from currentColor r g b / ${fmt(outerPassAlpha, 2)})`;
+  const p3Outer = `0 0 ${fmt(outerRadiusEm)}em oklch(from currentColor l calc(c * 1.25) h / ${fmt(outerPassAlpha, 2)})`;
   const srgbStops = [...moatStops];
   const p3Stops = [...moatStops];
-  for (let i = 0; i < srgbCount; i++) {
+  for (let i = 0; i < outerCount; i++) {
     srgbStops.push(srgbOuter);
-  }
-  for (let i = 0; i < p3Count; i++) {
     p3Stops.push(p3Outer);
   }
   const srgbJoined = srgbStops.join(', ');
