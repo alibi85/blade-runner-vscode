@@ -7,6 +7,7 @@ export interface GlowSpec {
   readonly moatAlpha: number;
   readonly outerRadiusEm: number;
   readonly outerGain: number;
+  readonly p3OuterGain: number;
 }
 
 export interface GlowColorEntry {
@@ -22,64 +23,67 @@ export const BLADE_RUNNER_THEME_CSS_GATE =
 export const BRACKET_GLOW_KEY = 'BRACKET';
 
 /**
- * Programmatically calibrated optical halo parameters for Chromium CSS text-shadow.
+ * Calibrated optical Halo parameters for Chromium CSS text-shadow.
  *
  * Fitted in Headless Chrome (Skia text-shadow Gaussian kernel + sRGB SrcOver)
- * against Meslo Glow's exact 5-tier formula (`cloud * (1 - moat)`) and verified
- * at 4x pixel zoom against live Zed + Meslo Glow:
+ * against Meslo Glow's v0.2.1 5-tier model (`cloud * (1 - knockoutMoat)` +
+ * painted Surface Moat) across base, selection, and diff surfaces:
  *
- * - CSS paints `text-shadow` back-to-front, so stacking tight, full-opacity
- *   `#141A28` moat stops (`0.125–0.160em`) FIRST carves a crisp dark channel
- *   around every glyph contour, keeping letters sharply separated from the glow.
- * - On Display P3 screens (macOS Retina, Studio Display, wide-gamut OLED),
- *   Electron maps sRGB hexes inward into P3, muting neon tokens. Using CSS
- *   `color(display-p3 ...)` gated by `media(color-gamut: p3)` and VS Code's
- *   built-in theme variables renders exact raw P3 neon
- *   matching Zed while staying 100% zero-bleed during live theme previews and
- *   untouched on standard sRGB monitors.
- * - Radii are specified in `em` units so the halo scales proportionally with the
- *   user's `editor.fontSize`, matching Meslo Glow's `ppem * r` scaling.
+ * - CSS paints `text-shadow` front-to-back in stack order, so placing 1–2 tight
+ *   `0.095em` `#141A28` stops (`0.80–0.85` alpha) FIRST preserves inner letter
+ *   counters on `#141A28` while matching Meslo Glow's narrow Surface Moat over
+ *   tinted selection and diff highlights without dark bruising.
+ * - On Display P3 screens, CSS `if()` promotes both Core Color fills and Halo
+ *   Colors to `color(display-p3 ...)` gated by `media(color-gamut: p3)` and
+ *   VS Code's built-in theme variables (Theme Lock), while standard sRGB
+ *   displays and pre-Chromium-137 builds receive calibrated sRGB `rgba()` Halos.
+ * - Radii use `em` units so Halos scale proportionally with `editor.fontSize`.
  */
 export const GLOW_TIERS: Record<GlowTier, GlowSpec> = {
   WIDEST: {
     tier: 'WIDEST',
-    moatCount: 4,
-    moatRadiusEm: 0.14,
-    moatAlpha: 1.0,
-    outerRadiusEm: 0.85,
-    outerGain: 1.56,
+    moatCount: 2,
+    moatRadiusEm: 0.095,
+    moatAlpha: 0.85,
+    outerRadiusEm: 0.78,
+    outerGain: 1.18,
+    p3OuterGain: 1.06,
   },
   STRONG: {
     tier: 'STRONG',
-    moatCount: 4,
-    moatRadiusEm: 0.15,
-    moatAlpha: 1.0,
-    outerRadiusEm: 0.84,
-    outerGain: 1.32,
+    moatCount: 2,
+    moatRadiusEm: 0.095,
+    moatAlpha: 0.85,
+    outerRadiusEm: 0.72,
+    outerGain: 0.82,
+    p3OuterGain: 0.76,
   },
   BALANCED: {
     tier: 'BALANCED',
-    moatCount: 4,
-    moatRadiusEm: 0.145,
-    moatAlpha: 1.0,
-    outerRadiusEm: 0.76,
-    outerGain: 0.92,
+    moatCount: 2,
+    moatRadiusEm: 0.095,
+    moatAlpha: 0.85,
+    outerRadiusEm: 0.66,
+    outerGain: 0.64,
+    p3OuterGain: 0.58,
   },
   SUBTLE: {
     tier: 'SUBTLE',
-    moatCount: 4,
-    moatRadiusEm: 0.145,
-    moatAlpha: 1.0,
-    outerRadiusEm: 0.68,
-    outerGain: 0.72,
+    moatCount: 2,
+    moatRadiusEm: 0.095,
+    moatAlpha: 0.8,
+    outerRadiusEm: 0.58,
+    outerGain: 0.48,
+    p3OuterGain: 0.44,
   },
   SHIMMER: {
     tier: 'SHIMMER',
-    moatCount: 2,
-    moatRadiusEm: 0.12,
-    moatAlpha: 1.0,
-    outerRadiusEm: 0.44,
-    outerGain: 0.36,
+    moatCount: 1,
+    moatRadiusEm: 0.085,
+    moatAlpha: 0.8,
+    outerRadiusEm: 0.4,
+    outerGain: 0.38,
+    p3OuterGain: 0.32,
   },
 };
 
@@ -207,15 +211,15 @@ function hexToP3Channels(hex: string): string {
 }
 
 /**
- * Builds calibrated CSS `text-shadow` stops matching Meslo Glow's 5-tier
- * optical profile (deep tight `#141A28` sharpening moat over a Display P3
- * linear-light-compensated `em`-scaled outer halo).
+ * Builds calibrated CSS `text-shadow` stops matching Meslo Glow's v0.2.1 5-tier
+ * optical model for either Display P3 or standard sRGB monitors.
  */
 export function buildTextShadow(
   hex: string,
   intensity = 1.0,
   spread = 1.0,
   isItalic = false,
+  gamut: 'p3' | 'srgb' = 'p3',
 ): string | null {
   const entry = lookupGlowEntry(hex);
   const tier = lookupGlowTier(hex, isItalic);
@@ -229,16 +233,17 @@ export function buildTextShadow(
   const effSpread = clamp(spread, 0.5, 1.5);
   const spec = GLOW_TIERS[tier];
 
-  // Keep the sharpening moat tight around glyph contours regardless of spread,
-  // and fade it smoothly only when intensity is dialed below 1.0.
+  // Keep Knockout Moat / Surface Moat tight around glyph contours regardless of spread,
+  // and fade smoothly only when intensity is dialed below 1.0.
   const moatRadiusEm = spec.moatRadiusEm * (0.85 + 0.15 * effSpread);
   const moatAlpha = clamp(spec.moatAlpha * Math.min(1.0, effIntensity), 0.0, 1.0);
 
   // Compensate outer gain when spread shrinks/grows so tightening spread reduces
-  // halo radius cleanly instead of concentrating Gaussian energy into dense fog.
+  // Halo radius cleanly instead of concentrating Gaussian energy into dense fog.
   const outerRadiusEm = spec.outerRadiusEm * effSpread;
   const spreadGainComp = Math.pow(effSpread, 0.85);
-  const totalOuterGain = spec.outerGain * effIntensity * spreadGainComp;
+  const baseOuterGain = gamut === 'p3' ? spec.p3OuterGain : spec.outerGain;
+  const totalOuterGain = baseOuterGain * effIntensity * spreadGainComp;
   const outerCount = Math.max(1, Math.min(6, Math.ceil(totalOuterGain)));
   const outerPassAlpha = clamp(totalOuterGain / outerCount, 0.0, 1.0);
 
@@ -249,8 +254,14 @@ export function buildTextShadow(
     stops.push(moatStop);
   }
 
-  const p3Shadow = hexToP3Channels(entry.shadowHex);
-  const outerStop = `0 0 ${fmt(outerRadiusEm)}em color(display-p3 ${p3Shadow} / ${fmt(outerPassAlpha, 2)})`;
+  let outerStop: string;
+  if (gamut === 'srgb') {
+    const [sr, sg, sb] = hexToRgb(entry.shadowHex);
+    outerStop = `0 0 ${fmt(outerRadiusEm)}em rgba(${sr}, ${sg}, ${sb}, ${fmt(outerPassAlpha, 2)})`;
+  } else {
+    const p3Shadow = hexToP3Channels(entry.shadowHex);
+    outerStop = `0 0 ${fmt(outerRadiusEm)}em color(display-p3 ${p3Shadow} / ${fmt(outerPassAlpha, 2)})`;
+  }
   for (let i = 0; i < outerCount; i++) {
     stops.push(outerStop);
   }
@@ -261,13 +272,11 @@ export function buildTextShadow(
 /**
  * Builds the full `textDecoration` CSS value for a glowing token class.
  *
- * Gates both Display P3 core fill and glow shadow on Blade Runner's exact
- * built-in VS Code CSS variables (`--vscode-editor-background`,
- * `--vscode-focusBorder`, `--vscode-editorCursor-foreground`) via CSS `if()`
- * so previewing another theme in the Color Theme picker drops glow in the exact
- * same frame without polluting `contributes.colors` in the Marketplace UI.
- * Includes a plain `text-shadow` declaration ahead of `if()` so older Chromium
- * builds without CSS `if()` still render glow (JS-gated to Blade Runner).
+ * Enforces Theme Lock and sRGB vs. Display P3 selection via Chromium 137+ CSS `if()`
+ * keyed on Blade Runner's built-in VS Code CSS variables (`--vscode-editor-background`,
+ * `--vscode-focusBorder`, `--vscode-editorCursor-foreground`). Precedes `if()` with a
+ * calibrated sRGB `text-shadow` declaration so pre-Chromium-137 builds render accurate
+ * sRGB Halos without wide-gamut clipping.
  */
 export function buildGlowDecorationCss(
   hex: string,
@@ -279,14 +288,15 @@ export function buildGlowDecorationCss(
   if (!entry) {
     return null;
   }
-  const stops = buildTextShadow(hex, intensity, spread, isItalic);
-  if (!stops) {
+  const srgbStops = buildTextShadow(hex, intensity, spread, isItalic, 'srgb');
+  const p3Stops = buildTextShadow(hex, intensity, spread, isItalic, 'p3');
+  if (!srgbStops || !p3Stops) {
     return null;
   }
   const p3Core = hexToP3Channels(entry.hex);
   const p3Fill = `if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: color(display-p3 ${p3Core}); else: currentColor)`;
-  const gatedShadow = `if(${BLADE_RUNNER_THEME_CSS_GATE}: ${stops}; else: none)`;
-  return `none; -webkit-text-fill-color: ${p3Fill}; text-shadow: ${stops}; text-shadow: ${gatedShadow}`;
+  const gatedShadow = `if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: ${p3Stops}; ${BLADE_RUNNER_THEME_CSS_GATE}: ${srgbStops}; else: none)`;
+  return `none; -webkit-text-fill-color: ${p3Fill}; text-shadow: ${srgbStops}; text-shadow: ${gatedShadow}`;
 }
 
 function isWhitespaceCode(c: number): boolean {
@@ -366,22 +376,32 @@ export function buildBracketGlowDecorationCss(
   const moatAlpha = clamp(spec.moatAlpha * Math.min(1.0, effIntensity), 0.0, 1.0);
   const outerRadiusEm = spec.outerRadiusEm * effSpread;
   const spreadGainComp = Math.pow(effSpread, 0.85);
-  const totalOuterGain = spec.outerGain * effIntensity * spreadGainComp;
-  const outerCount = Math.max(1, Math.min(6, Math.ceil(totalOuterGain)));
-  const outerPassAlpha = clamp(totalOuterGain / outerCount, 0.0, 1.0);
+  const srgbTotalGain = spec.outerGain * effIntensity * spreadGainComp;
+  const p3TotalGain = spec.p3OuterGain * effIntensity * spreadGainComp;
+  const srgbCount = Math.max(1, Math.min(6, Math.ceil(srgbTotalGain)));
+  const p3Count = Math.max(1, Math.min(6, Math.ceil(p3TotalGain)));
+  const srgbAlpha = clamp(srgbTotalGain / srgbCount, 0.0, 1.0);
+  const p3Alpha = clamp(p3TotalGain / p3Count, 0.0, 1.0);
 
-  const stops: string[] = [];
+  const moatStops: string[] = [];
   const [mr, mg, mb] = hexToRgb(BLADE_RUNNER_BG);
   const moatStop = `0 0 ${fmt(moatRadiusEm)}em rgba(${mr}, ${mg}, ${mb}, ${fmt(moatAlpha, 2)})`;
   for (let i = 0; i < spec.moatCount; i++) {
-    stops.push(moatStop);
+    moatStops.push(moatStop);
   }
-  const outerStop = `0 0 ${fmt(outerRadiusEm)}em oklch(from currentColor l calc(c * 1.25) h / ${fmt(outerPassAlpha, 2)})`;
-  for (let i = 0; i < outerCount; i++) {
-    stops.push(outerStop);
+  const srgbOuter = `0 0 ${fmt(outerRadiusEm)}em rgb(from currentColor r g b / ${fmt(srgbAlpha, 2)})`;
+  const p3Outer = `0 0 ${fmt(outerRadiusEm)}em oklch(from currentColor l calc(c * 1.25) h / ${fmt(p3Alpha, 2)})`;
+  const srgbStops = [...moatStops];
+  const p3Stops = [...moatStops];
+  for (let i = 0; i < srgbCount; i++) {
+    srgbStops.push(srgbOuter);
   }
-  const joined = stops.join(', ');
+  for (let i = 0; i < p3Count; i++) {
+    p3Stops.push(p3Outer);
+  }
+  const srgbJoined = srgbStops.join(', ');
+  const p3Joined = p3Stops.join(', ');
   const p3Fill = `if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: oklch(from currentColor l calc(c * 1.18) h); else: currentColor)`;
-  const gatedShadow = `if(${BLADE_RUNNER_THEME_CSS_GATE}: ${joined}; else: none)`;
-  return `none; -webkit-text-fill-color: ${p3Fill}; text-shadow: ${joined}; text-shadow: ${gatedShadow}`;
+  const gatedShadow = `if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: ${p3Joined}; ${BLADE_RUNNER_THEME_CSS_GATE}: ${srgbJoined}; else: none)`;
+  return `none; -webkit-text-fill-color: ${p3Fill}; text-shadow: ${srgbJoined}; text-shadow: ${gatedShadow}`;
 }

@@ -64,7 +64,7 @@ Toggle glow anytime from the Command Palette with **`Blade Runner: Toggle Neon G
 
 ## Also Available For
 
-[Neovim](https://github.com/alibi85/blade-runner.nvim) &#x2B29; [Zed](https://github.com/alibi85/blade-runner-zed) &#x2B29; [JetBrains](https://github.com/alibi85/blade-runner-jetbrains)
+[Neovim](https://github.com/alibi85/blade-runner.nvim) &#x2B29; [Zed](https://github.com/alibi85/blade-runner-zed) &#x2B29; [JetBrains](https://github.com/alibi85/blade-runner-jetbrains) &#x2B29; [Obsidian](https://github.com/alibi85/blade-runner-obsidian)
 
 &nbsp;
 

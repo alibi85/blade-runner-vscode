@@ -63,34 +63,39 @@ test('crisp tokens never receive glow', () => {
   }
 });
 
-test('buildTextShadow emits deep em-scaled moat stops ahead of Display P3 halos and compensates spread', () => {
-  const widest = buildTextShadow('#72E7CC', 1.0, 1.0);
-  assert.ok(widest);
-  const stops = widest.split(/, (?=0 0 )/);
-  // WIDEST at 1.0x: 4 full-opacity moat stops + 2 Display P3 outer stops = 6 stops
-  assert.equal(stops.length, 6);
-  assert.equal(stops[0], '0 0 0.14em rgba(20, 26, 40, 1)');
-  assert.equal(stops[4], '0 0 0.85em color(display-p3 0.39608 1 0.73725 / 0.78)');
+test('buildTextShadow emits calibrated moat stops ahead of sRGB or Display P3 halos and compensates spread', () => {
+  const widestP3 = buildTextShadow('#72E7CC', 1.0, 1.0, false, 'p3');
+  assert.ok(widestP3);
+  const stops = widestP3.split(/, (?=0 0 )/);
+  // WIDEST at 1.0x: 2 soft moat stops + 2 Display P3 outer stops = 4 stops
+  assert.equal(stops.length, 4);
+  assert.equal(stops[0], '0 0 0.095em rgba(20, 26, 40, 0.85)');
+  assert.equal(stops[2], '0 0 0.78em color(display-p3 0.39608 1 0.73725 / 0.53)');
+
+  const widestSrgb = buildTextShadow('#72E7CC', 1.0, 1.0, false, 'srgb');
+  assert.ok(widestSrgb);
+  assert.equal(widestSrgb.includes('display-p3'), false);
+  assert.match(widestSrgb, /0 0 0\.78em rgba\(101, 255, 188, 0\.59\)/);
 
   const strong = buildTextShadow('#FF83A8', 1.0, 1.0);
   assert.ok(strong);
-  assert.match(strong, /^0 0 0\.15em rgba\(20, 26, 40, 1\)/);
-  assert.match(strong, /color\(display-p3 1 0\.38431 0\.48235 \/ 0\.66\)/);
+  assert.match(strong, /^0 0 0\.095em rgba\(20, 26, 40, 0\.85\)/);
+  assert.match(strong, /0 0 0\.72em color\(display-p3 1 0\.38431 0\.48235 \/ 0\.76\)/);
 
   const tight = buildTextShadow('#72E7CC', 0.9, 0.6);
   assert.ok(tight);
-  assert.equal(tight.split(/, (?=0 0 )/).length, 5);
+  assert.equal(tight.split(/, (?=0 0 )/).length, 3);
 
   const yellowStrong = buildTextShadow('#FEF998', 1.0, 1.0, false);
   const yellowSubtle = buildTextShadow('#FEF998', 1.0, 1.0, true);
   assert.ok(yellowStrong && yellowSubtle && yellowStrong !== yellowSubtle);
-  assert.match(yellowStrong, /color\(display-p3 .* \/ 0\.66\)/);
-  assert.match(yellowSubtle, /color\(display-p3 .* \/ 0\.72\)/);
+  assert.match(yellowStrong, /0 0 0\.72em color\(display-p3 .* \/ 0\.76\)/);
+  assert.match(yellowSubtle, /0 0 0\.58em color\(display-p3 .* \/ 0\.44\)/);
 
   assert.equal(buildTextShadow('#72E7CC', 0, 1.0), null);
 });
 
-test('buildBracketGlowDecorationCss preserves currentColor and gates on built-in VS Code theme variables', () => {
+test('buildBracketGlowDecorationCss preserves currentColor and gates sRGB vs P3 on built-in VS Code theme variables', () => {
   assert.equal(isBracketText('('), true);
   assert.equal(isBracketText('[]'), true);
   assert.equal(isBracketText(' } '), true);
@@ -102,17 +107,19 @@ test('buildBracketGlowDecorationCss preserves currentColor and gates on built-in
   const css = buildBracketGlowDecorationCss(1.0, 1.0);
   assert.ok(css);
   assert.ok(css.includes(`if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: oklch(from currentColor l calc(c * 1.18) h); else: currentColor)`));
-  assert.ok(css.includes(`text-shadow: if(${BLADE_RUNNER_THEME_CSS_GATE}: 0 0 0.12em rgba(20, 26, 40, 1), 0 0 0.12em rgba(20, 26, 40, 1), 0 0 0.44em oklch(from currentColor l calc(c * 1.25) h / 0.36); else: none)`));
+  assert.ok(css.includes(`text-shadow: 0 0 0.085em rgba(20, 26, 40, 0.8), 0 0 0.4em rgb(from currentColor r g b / 0.38);`));
+  assert.ok(css.includes(`text-shadow: if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: 0 0 0.085em rgba(20, 26, 40, 0.8), 0 0 0.4em oklch(from currentColor l calc(c * 1.25) h / 0.32); ${BLADE_RUNNER_THEME_CSS_GATE}: 0 0 0.085em rgba(20, 26, 40, 0.8), 0 0 0.4em rgb(from currentColor r g b / 0.38); else: none)`));
   assert.equal(css.includes('bladeRunner-glow'), false);
 
   assert.equal(buildBracketGlowDecorationCss(0, 1.0), null);
 });
 
-test('buildGlowDecorationCss gates Display P3 core fill and shadow on built-in VS Code theme variables', () => {
+test('buildGlowDecorationCss gates Display P3 core fill and sRGB vs P3 shadow on built-in VS Code theme variables', () => {
   const css = buildGlowDecorationCss('#72E7CC', 1.0, 1.0);
   assert.ok(css);
-  assert.ok(css.startsWith(`none; -webkit-text-fill-color: if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: color(display-p3 0.44706 0.90588 0.8); else: currentColor); text-shadow: `));
-  assert.ok(css.includes(`; text-shadow: if(${BLADE_RUNNER_THEME_CSS_GATE}: `));
+  assert.ok(css.startsWith(`none; -webkit-text-fill-color: if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: color(display-p3 0.44706 0.90588 0.8); else: currentColor); text-shadow: 0 0 0.095em rgba(20, 26, 40, 0.85)`));
+  assert.ok(css.includes(`; text-shadow: if(media(color-gamut: p3) and ${BLADE_RUNNER_THEME_CSS_GATE}: `));
+  assert.ok(css.includes(`; ${BLADE_RUNNER_THEME_CSS_GATE}: `));
   assert.equal(css.includes('bladeRunner-glow'), false);
 });
 
@@ -280,20 +287,20 @@ function deltaE2000(rgb1: [number, number, number], rgb2: [number, number, numbe
   );
 }
 
-test('glow tier readability invariants prevent moat erosion and bloom blow-out', () => {
+test('glow tier readability invariants prevent moat erosion and Halo blow-out', () => {
   const maxOuterGain: Record<keyof typeof GLOW_TIERS, number> = {
-    WIDEST: 1.65,
-    STRONG: 1.4,
-    BALANCED: 1.0,
-    SUBTLE: 0.8,
-    SHIMMER: 0.45,
+    WIDEST: 1.25,
+    STRONG: 0.88,
+    BALANCED: 0.70,
+    SUBTLE: 0.54,
+    SHIMMER: 0.42,
   };
   const minMoatCount: Record<keyof typeof GLOW_TIERS, number> = {
-    WIDEST: 4,
-    STRONG: 4,
-    BALANCED: 4,
-    SUBTLE: 4,
-    SHIMMER: 2,
+    WIDEST: 2,
+    STRONG: 2,
+    BALANCED: 2,
+    SUBTLE: 2,
+    SHIMMER: 1,
   };
   const sampleHex: Record<keyof typeof GLOW_TIERS, [string, boolean]> = {
     WIDEST: ['#72E7CC', false],
@@ -306,13 +313,13 @@ test('glow tier readability invariants prevent moat erosion and bloom blow-out',
   for (const tier of Object.keys(GLOW_TIERS) as Array<keyof typeof GLOW_TIERS>) {
     const spec = GLOW_TIERS[tier];
     assert.ok(spec.moatCount >= minMoatCount[tier], `${tier}: moatCount ${spec.moatCount} < ${minMoatCount[tier]}`);
-    assert.equal(spec.moatAlpha, 1.0, `${tier}: moatAlpha must stay opaque`);
-    assert.ok(spec.outerRadiusEm <= 0.9, `${tier}: outerRadiusEm ${spec.outerRadiusEm} exceeds 0.90em fog ceiling`);
+    assert.ok(spec.moatAlpha >= 0.75 && spec.moatAlpha <= 0.9, `${tier}: moatAlpha ${spec.moatAlpha} outside [0.75, 0.90]`);
+    assert.ok(spec.outerRadiusEm <= 0.8, `${tier}: outerRadiusEm ${spec.outerRadiusEm} exceeds 0.80em fog ceiling`);
     assert.ok(spec.outerGain <= maxOuterGain[tier], `${tier}: outerGain ${spec.outerGain} exceeds ${maxOuterGain[tier]}`);
 
     // Verify emitted CSS text-shadow stops themselves never exceed total energy ceiling
     const [hex, isItalic] = sampleHex[tier];
-    const shadow = buildTextShadow(hex, 1.0, 1.0, isItalic);
+    const shadow = buildTextShadow(hex, 1.0, 1.0, isItalic, 'p3');
     assert.ok(shadow);
     const haloAlphas = [...shadow.matchAll(/color\(display-p3 [^/]+\/\s*([0-9.]+)\)/g)].map((m) => Number(m[1]));
     const totalEmittedGain = haloAlphas.reduce((sum, a) => sum + a, 0);

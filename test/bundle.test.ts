@@ -143,7 +143,7 @@ test('bundled dist/extension.js activates only on Blade Runner, clears before di
       assert.equal('fontStyle' in d, false);
       assert.match(
         String(d.textDecoration),
-        /^none; -webkit-text-fill-color: if\(media\(color-gamut: p3\) and style\(--vscode-editor-background: #141a28\).*text-shadow: if\(style\(--vscode-editor-background: #141a28\)/,
+        /^none; -webkit-text-fill-color: if\(media\(color-gamut: p3\) and style\(--vscode-editor-background: #141a28\).*text-shadow: if\(media\(color-gamut: p3\) and style\(--vscode-editor-background: #141a28\)/,
       );
     }
     assert.equal(createdDecorations[17].color, '#606870');
