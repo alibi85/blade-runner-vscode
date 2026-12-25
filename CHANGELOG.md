@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.7
+
+- Recalibrated all 5 selective **Halo** tiers on GPU Skia against `meslo-glow v0.2.1` under ITU-R BT.2124 ($\Delta E_{ITP}$), NVIDIA LDR-FLIP, IDMS linear luminous flux, and APCA-W3.
+- Fixed sRGB Display P3 clipping via gamut-gated CSS `if()` while preserving `engines.vscode: ^1.85.0` and **Theme Lock**.
+- Tuned the `#141A28` **Surface Moat** to keep inner letter counters sharp without dark bruising over selection and diff highlights.
+- Added Obsidian link to the README.
+
 ## 1.0.6
 
 - Restored crisp single-radius glow stops with 4× sharpening moats (eliminating the dual-radius fog introduced in `1.0.5`) and added permanent halo-energy and APCA readability invariant tests.
